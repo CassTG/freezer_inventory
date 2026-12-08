@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Sample tracker</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%F0%9F%A7%8A%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <header id="top"></header>
+    <div id="moving-banner" hidden></div>
+    <div id="layout">
+      <nav id="side"></nav>
+      <main id="main"><div class="loading">Loading…</div></main>
+    </div>
+  </div>
+  <div id="scrim" hidden></div>
+  <aside id="panel" hidden>
+    <div class="panel-head"><h2 id="panel-title"></h2><button class="icon-btn" data-act="close-panel" aria-label="Close">✕</button></div>
+    <div id="panel-body"></div>
+  </aside>
+  <div id="toasts"></div>
+  <script src="config.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
