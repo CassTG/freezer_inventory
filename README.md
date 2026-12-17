@@ -65,7 +65,7 @@ In Supabase, go to **Authentication** → **URL Configuration** and set **Site U
 ### 7. Check it
 
 - Open the address and sign in. You should see the three units: −80 °C freezer, −20 °C freezer and 4 °C fridge.
-- Open **Settings** and correct each unit's layout (shelves, racks per shelf, drawers per rack, boxes per drawer). The starting numbers are estimates.
+- Open **Settings** and correct each unit's layout (shelves, racks per shelf, rows per rack, boxes per row). The starting numbers are estimates.
 - Open the address in a private/incognito window. You should only get the sign-in page.
 
 ---
@@ -83,7 +83,7 @@ In Supabase, go to **Authentication** → **URL Configuration** and set **Site U
 | See who did what | **Activity** |
 | Back up | **Export** downloads an Excel file (Samples, Boxes, Activity). Save one to the lab SharePoint monthly. |
 
-Location codes read as unit, shelf, rack, drawer, place, position. For example, `M80-S1-R2-D3-B5-C7` is the −80, shelf 1, rack 2, drawer 3, box place 5, position C7.
+Location codes read as unit, shelf, rack, row (D), place, position. For example, `M80-S1-R2-D3-B5-C7` is the −80, shelf 1, rack 2, row 3, box place 5, position C7.
 
 ## Good to know
 

@@ -399,7 +399,7 @@ function viewUnit(id) {
   const ns = boxes.reduce((t, b) => t + filled(b.id), 0);
   let h = `<div class="crumbs"><a data-act="go" data-href="#/">Overview</a> › ${esc(u.name)}</div><h1>${esc(u.name)}</h1>
     <div class="chips"><span class="chip">${esc(u.code)}</span><span class="chip">${u.shelves} shelves × ${u.racks_per_shelf} racks</span>
-    <span class="chip">racks: ${u.drawers_per_rack} drawers × ${u.boxes_per_drawer} boxes</span><span class="chip">${boxes.length} boxes · ${ns} samples</span></div>
+    <span class="chip">racks: ${u.drawers_per_rack} rows × ${u.boxes_per_drawer} boxes</span><span class="chip">${boxes.length} boxes · ${ns} samples</span></div>
     <div class="section" style="margin-top:14px"><div class="sec-title">Racks <span class="hint">click a rack to open it</span></div>
     <div class="grid" style="grid-template-columns: 44px repeat(${u.racks_per_shelf}, minmax(110px,1fr))"><div></div>`;
   for (let r = 1; r <= u.racks_per_shelf; r++) h += `<div class="hdr">Rack ${r}</div>`;
@@ -427,7 +427,7 @@ function viewRack(uid, shelf, rack) {
   const movingBox = S.moving?.type === 'box';
   let h = `<div class="crumbs"><a data-act="go" data-href="#/">Overview</a> › <a data-act="go" data-href="#/unit/${uid}">${esc(u.name)}</a> › Shelf ${shelf} › Rack ${rack}</div>
     <h1>Shelf ${shelf} · Rack ${rack}</h1>
-    <div class="chips"><span class="chip">${esc(u.name)} › shelf ${shelf}</span><span class="chip">${u.drawers_per_rack} drawers × ${u.boxes_per_drawer} boxes</span>
+    <div class="chips"><span class="chip">${esc(u.name)} › shelf ${shelf}</span><span class="chip">${u.drawers_per_rack} rows × ${u.boxes_per_drawer} boxes</span>
       <span class="chip">${inRack.length} boxes · ${ns} samples</span><span class="chip" style="font-family:monospace">${esc(u.code)}-S${shelf}-R${rack}</span></div>
     <div class="btn-row">
       <button class="btn small" ${prev ? `data-act="go" data-href="#/rack/${uid}/${prev[0]}/${prev[1]}"` : 'disabled'}>← Previous rack</button>
@@ -437,7 +437,7 @@ function viewRack(uid, shelf, rack) {
     <div class="grid rackgrid" style="--n:${u.boxes_per_drawer}"><div></div>`;
   for (let b = 1; b <= u.boxes_per_drawer; b++) h += `<div class="hdr">Place ${b}${b === 1 ? '<br><span style="font-weight:400">front</span>' : ''}</div>`;
   for (let d = 1; d <= u.drawers_per_rack; d++) {
-    h += `<div class="rowhdr">D${d}</div>`;
+    h += `<div class="rowhdr">Row ${d}</div>`;
     for (let s = 1; s <= u.boxes_per_drawer; s++) {
       const bx = S.slot.get(slotKey(uid, shelf, rack, d, s));
       if (bx) {
@@ -448,7 +448,7 @@ function viewRack(uid, shelf, rack) {
       } else {
         h += movingBox
           ? `<button class="slot target" data-act="place-box" data-unit="${uid}" data-shelf="${shelf}" data-rack="${rack}" data-drawer="${d}" data-slot="${s}">Put here</button>`
-          : `<button class="slot" data-act="new-box" data-unit="${uid}" data-shelf="${shelf}" data-rack="${rack}" data-drawer="${d}" data-slot="${s}" aria-label="Add box at drawer ${d} place ${s}">+</button>`;
+          : `<button class="slot" data-act="new-box" data-unit="${uid}" data-shelf="${shelf}" data-rack="${rack}" data-drawer="${d}" data-slot="${s}" aria-label="Add box at row ${d} place ${s}">+</button>`;
       }
     }
   }
@@ -466,7 +466,7 @@ function viewBox(id) {
   let h = `<div class="crumbs">${crumbs}${esc(b.box_code)}</div>
     <h1><span style="display:inline-block;width:14px;height:14px;border-radius:4px;background:${boxColor(b)};margin-right:8px"></span>${esc(b.box_code)} <span class="muted" style="font-weight:400;font-size:16px">${esc(b.label || '')}</span></h1>
     <div class="chips"><span class="chip" style="font-family:monospace">${esc(boxLoc(b))}</span>
-      ${u ? `<span class="chip">${esc(u.name)} › S${b.shelf} › R${b.rack} › drawer ${b.drawer} › place ${b.slot}</span>` : ''}
+      ${u ? `<span class="chip">${esc(u.name)} › S${b.shelf} › R${b.rack} › row ${b.drawer} › place ${b.slot}</span>` : ''}
       <span class="chip">${occ.size}/${b.rows * b.cols} used</span>
       ${b.owner ? `<span class="chip">Owner: ${esc(b.owner)}</span>` : ''}${b.project ? `<span class="chip">${esc(b.project)}</span>` : ''}</div>
     ${b.notes ? `<p class="muted">${esc(b.notes)}</p>` : ''}
@@ -555,14 +555,14 @@ async function viewActivity() {
 
 // ---------- Settings ----------
 function viewSettings() {
-  let h = `<h1>Settings</h1><div class="section"><div class="sec-title">Freezers and fridges <span class="hint">layout sets how many shelves, racks, drawers and box places each one has</span></div>
-    <div class="scroll"><table class="list"><thead><tr><th>Name</th><th>Code</th><th>Shelves</th><th>Racks / shelf</th><th>Drawers / rack</th><th>Boxes / drawer</th><th></th></tr></thead><tbody>`;
+  let h = `<h1>Settings</h1><div class="section"><div class="sec-title">Freezers and fridges <span class="hint">layout sets how many shelves, racks, rows and box places each one has</span></div>
+    <div class="scroll"><table class="list"><thead><tr><th>Name</th><th>Code</th><th>Shelves</th><th>Racks / shelf</th><th>Rows / rack</th><th>Boxes / row</th><th></th></tr></thead><tbody>`;
   const inp = (u, k, w, type = 'number') => `<input class="u-in" data-k="${k}" type="${type}" ${type === 'number' ? 'min="1" max="20"' : ''} value="${esc(u?.[k] ?? '')}" style="width:${w}px;padding:5px 7px;border-radius:6px;border:1px solid var(--line2);background:var(--panel2);color:var(--text)">`;
   for (const u of S.units) h += `<tr data-uid="${u.id}"><td>${inp(u, 'name', 150, 'text')}</td><td>${inp(u, 'code', 64, 'text')}</td><td>${inp(u, 'shelves', 60)}</td><td>${inp(u, 'racks_per_shelf', 60)}</td><td>${inp(u, 'drawers_per_rack', 60)}</td><td>${inp(u, 'boxes_per_drawer', 60)}</td>
     <td style="white-space:nowrap"><button class="btn small" data-act="save-unit" data-id="${u.id}">Save</button> <button class="btn small danger" data-act="delete-unit" data-id="${u.id}">Delete</button></td></tr>`;
   h += `<tr data-uid="new"><td>${inp(null, 'name', 150, 'text')}</td><td>${inp(null, 'code', 64, 'text')}</td><td>${inp({ shelves: 3 }, 'shelves', 60)}</td><td>${inp({ racks_per_shelf: 4 }, 'racks_per_shelf', 60)}</td><td>${inp({ drawers_per_rack: 4 }, 'drawers_per_rack', 60)}</td><td>${inp({ boxes_per_drawer: 8 }, 'boxes_per_drawer', 60)}</td>
     <td><button class="btn small primary" data-act="save-unit" data-id="new">Add</button></td></tr></tbody></table></div>
-    <p class="muted small">The code is used in location labels, e.g. M80-S1-R2-D3-B5-C7 = unit M80, shelf 1, rack 2, drawer 3, place 5, position C7.</p></div>`;
+    <p class="muted small">The code is used in location labels, e.g. M80-S1-R2-D3-B5-C7 = unit M80, shelf 1, rack 2, row 3 (D3), place 5, position C7.</p></div>`;
   h += `<div class="section"><div class="sec-title">Lab members <span class="hint">only these emails can see or change anything</span></div><div id="members" class="muted">${DEMO ? 'Not used in demo mode.' : 'Loading…'}</div></div>`;
   if (!DEMO) h += `<div class="section"><div class="sec-title">Your password</div><form id="pw-form" class="form" style="max-width:340px"><label>New password<input type="password" name="pw" minlength="8" required autocomplete="new-password"></label><button class="btn primary" type="submit">Change password</button></form></div>`;
   return h;
@@ -586,7 +586,7 @@ function boxForm(b, loc) {
   b = b || { box_code: nextBoxCode(), color: 'blue', rows: 9, cols: 9, owner: S.user?.email || '' };
   const size = `${b.rows}x${b.cols}`;
   const sizes = ['9x9', '10x10', '8x12'];
-  const where = isNew ? (() => { const u = S.unitById.get(loc.unit); return `${u.name} › shelf ${loc.shelf} › rack ${loc.rack} › drawer ${loc.drawer} › place ${loc.slot}`; })() : boxLoc(b);
+  const where = isNew ? (() => { const u = S.unitById.get(loc.unit); return `${u.name} › shelf ${loc.shelf} › rack ${loc.rack} › row ${loc.drawer} › place ${loc.slot}`; })() : boxLoc(b);
   return `<form id="box-form" class="form">
     <div class="note">Location: <b>${esc(where)}</b></div>
     <div class="two"><label>Box ID (write it on the box)<input name="box_code" required value="${esc(b.box_code)}"></label>
@@ -767,7 +767,7 @@ const ACTIONS = {
   'place-box': el => guard(async () => {
     const b = S.boxById.get(S.moving.id); const d = el.dataset;
     const u = S.unitById.get(d.unit);
-    if (!await ask(`Move box ${b.box_code} to ${u.name}, shelf ${d.shelf}, rack ${d.rack}, drawer ${d.drawer}, place ${d.slot}?`)) return;
+    if (!await ask(`Move box ${b.box_code} to ${u.name}, shelf ${d.shelf}, rack ${d.rack}, row ${d.drawer}, place ${d.slot}?`)) return;
     await API.update('boxes', b.id, { unit_id: d.unit, shelf: +d.shelf, rack: +d.rack, drawer: +d.drawer, slot: +d.slot });
     S.moving = null; await refresh(); render(); toast(`Box ${b.box_code} moved.`);
   }),
@@ -876,7 +876,7 @@ async function exportXlsx() {
     Project: s.project ?? '', 'Participant / subject': s.subject_code ?? '', 'Timepoint / condition': s.timepoint ?? '', 'Sample type': s.sample_type ?? '', 'Aliquot #': s.aliquot ?? '',
     'Volume (µL)': s.volume_ul ?? '', 'Date stored': s.date_stored ?? '', 'Stored by': s.stored_by ?? '', Notes: s.notes ?? '', 'Last changed': s.updated_at ?? '', 'Changed by': s.updated_by ?? '' }));
   const boxes = S.boxes.map(b => ({ 'Box ID': b.box_code, Label: b.label ?? '', Location: boxLoc(b), 'Storage unit': S.unitById.get(b.unit_id)?.name ?? '', Shelf: b.shelf ?? '', Rack: b.rack ?? '',
-    Drawer: b.drawer ?? '', Place: b.slot ?? '', Size: `${b.rows}x${b.cols}`, 'Samples in box': filled(b.id), Owner: b.owner ?? '', Project: b.project ?? '', Notes: b.notes ?? '' }));
+    Row: b.drawer ?? '', Place: b.slot ?? '', Size: `${b.rows}x${b.cols}`, 'Samples in box': filled(b.id), Owner: b.owner ?? '', Project: b.project ?? '', Notes: b.notes ?? '' }));
   const log = (await API.activity({ limit: 20000 })).map(r => ({ When: r.at, Who: r.actor, Action: r.action, Item: r.code, Details: r.details }));
   const name = `sample-tracker-${today()}`;
   try {
