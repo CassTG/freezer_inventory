@@ -227,3 +227,9 @@ dl.kv dd { margin: 0; word-break: break-word; }
 .scan-row span { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
 #log-q, #log-box-q { width: 100%; padding: 12px 14px; font-size: 16px; border-radius: 10px; border: 1px solid var(--line2); background: var(--panel2); color: var(--text); }
 #log-hits:not(:empty) { margin-top: 10px; }
+/* Location lists (Settings and import) */
+.places { display: grid; gap: 8px; margin: 10px 0; max-width: 720px; }
+.place-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.place-row > :first-child { flex: 1 1 220px; min-width: 0; }
+.place-row > select { flex: 1 1 220px; min-width: 0; max-width: 100%; }
+.place-row input, .place-row select { padding: 7px 9px; border-radius: 6px; border: 1px solid var(--line2); background: var(--panel2); color: var(--text); font: inherit; }

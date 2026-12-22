@@ -35,6 +35,7 @@ function friendly(e) {
     if (/box_code/.test(m)) return new Error('A box with that ID already exists.');
     if (/reagent_code/.test(m)) return new Error('That reagent ID is already used. The list has been refreshed, so try again.');
     if (/batch_code/.test(m)) return new Error('A cell batch with that ID already exists.');
+    if (/storage_places/.test(m)) return new Error('That location is already on the list (capitals, spaces and punctuation are ignored).');
     if (/units_(name|code)/.test(m)) return new Error('A storage unit with that name or code already exists.');
     return new Error('That would create a duplicate.');
   }
@@ -72,10 +73,10 @@ async function makeSupabase() {
         if (error && ['PGRST205', '42P01'].includes(error.code)) return null;
         return all(table, order);
       };
-      const [units, boxes, samples, reagents, batches] = await Promise.all([all('units', 'sort_order'), all('boxes', 'box_code'), all('samples', 'sample_code'),
-        optional('reagents', 'reagent_code'), optional('cell_batches', 'batch_code')]);
+      const [units, boxes, samples, reagents, batches, places] = await Promise.all([all('units', 'sort_order'), all('boxes', 'box_code'), all('samples', 'sample_code'),
+        optional('reagents', 'reagent_code'), optional('cell_batches', 'batch_code'), optional('storage_places', 'name')]);
       const probe = reagents ? (await sb.from('reagents').select(NEW_FIELDS.join(',')).limit(1)).error : null;
-      return { units, boxes, samples, reagents: reagents || [], cell_batches: batches || [], needsUpdate: !reagents || !batches, needsUpdate3: probe?.code === '42703' };
+      return { units, boxes, samples, reagents: reagents || [], cell_batches: batches || [], storage_places: places || [], needsUpdate4: !places, needsUpdate: !reagents || !batches, needsUpdate3: probe?.code === '42703' };
     },
     async insert(table, rows) { return chk(await sb.from(table).insert(rows).select()); },
     async update(table, id, patch) { return chk(await sb.from(table).update(patch).eq('id', id).select()); },
@@ -92,7 +93,7 @@ async function makeSupabase() {
 }
 
 function makeDemo() {
-  const KEY = 'sample-tracker-demo-v4';
+  const KEY = 'sample-tracker-demo-v5';
   const user = { email: 'demo.user@ubc.ca' };
   let db = null;
   try { db = JSON.parse(localStorage.getItem(KEY)); } catch { /* storage unavailable */ }
@@ -119,6 +120,7 @@ function makeDemo() {
     }
     if (table === 'reagents' && others.some(x => x.reagent_code === r.reagent_code)) throw err('23505', 'duplicate key reagent_code');
     if (table === 'cell_batches' && others.some(x => x.batch_code === r.batch_code)) throw err('23505', 'duplicate key batch_code');
+    if (table === 'storage_places' && others.some(x => placeKey(x.name) === placeKey(r.name))) throw err('23505', 'duplicate key storage_places_one_name');
     if (table === 'samples') {
       if (others.some(x => x.sample_code === r.sample_code)) throw err('23505', 'duplicate key sample_code');
       if (r.status === 'In freezer' && others.some(x => x.status === 'In freezer' && x.box_id === r.box_id && x.position === r.position))
@@ -133,6 +135,11 @@ function makeDemo() {
       const ch = Object.keys(n).filter(k => !['updated_at', 'updated_by'].includes(k) && (o[k] ?? null) !== (n[k] ?? null))
         .map(k => `${k.replace(/_/g, ' ')}: ${o[k] ?? '(blank)'} → ${n[k] ?? '(blank)'}`);
       if (ch.length) log(`Edited ${ent}`, ent, code, `${label} · ${ch.join('; ')}`);
+      return;
+    }
+    if (table === 'storage_places') {
+      if (op === 'update' && o.name !== n.name) db.reagents.forEach(x => { if (x.location === o.name) x.location = n.name; });
+      if (op !== 'update' || o.name !== n.name) log({ insert: 'Added', update: 'Renamed', delete: 'Deleted' }[op] + ' location', 'location', null, op === 'update' ? `${o.name} → ${n.name}` : (n || o).name);
       return;
     }
     if (table === 'boxes') {
@@ -161,7 +168,7 @@ function makeDemo() {
     async session() { return user; },
     async signIn() { return user; }, async signOut() { localStorage.removeItem(KEY); location.reload(); },
     async isMember() { return true; },
-    async loadAll() { await delay(); return clone({ units: db.units, boxes: db.boxes, samples: db.samples, reagents: db.reagents, cell_batches: db.cell_batches, needsUpdate: false, needsUpdate3: false }); },
+    async loadAll() { await delay(); return clone({ units: db.units, boxes: db.boxes, samples: db.samples, reagents: db.reagents, cell_batches: db.cell_batches, storage_places: db.storage_places, needsUpdate4: false, needsUpdate: false, needsUpdate3: false }); },
     async insert(table, rows) {
       await delay(); rows = Array.isArray(rows) ? rows : [rows];
       const made = [];
@@ -186,6 +193,7 @@ function makeDemo() {
       await delay();
       const o = db[table].find(x => x.id === id); if (!o) return;
       if (table === 'cell_batches' && db.samples.some(x => x.cell_batch_id === id)) throw friendly(err('23503', 'fk'));
+      if (table === 'storage_places' && db.reagents.some(x => x.location === o.name && x.status !== 'Finished')) throw new Error(`Reagents are still kept in "${o.name}". Move them first.`);
       if (table === 'units' && db.boxes.some(b => b.unit_id === id)) throw friendly(err('23503', 'fk'));
       if (table === 'boxes') {
         if (db.samples.some(s => s.box_id === id && s.status === 'In freezer')) throw new Error('Box still has samples in it.');
@@ -244,15 +252,16 @@ function seedDemo() {
     { id: 'r2', reagent_code: 'R001', name: 'Demo protease inhibitor', kind: 'Chemical', form: 'Tablet', supplier: 'Demo supplier', catalog_no: 'PI-20', lot_no: '7', storage: '4 °C', location: 'Fridge door', amount: '3 tablets', status: 'Running low', expiry_date: '2027-03-01', how_to_use: 'Example text: add one tablet to 10 mL of buffer just before use.' },
     { id: 'r3', reagent_code: 'R002', name: 'Demo wash buffer', kind: 'Stock / buffer', form: '10x solution', storage: 'RT', amount: '500 mL', status: 'In stock', expiry_date: '2026-11-30', recipe_ref: 'Recipe master document, section 1' },
   ];
+  const storage_places = ['Chemical shelf 1', 'Chemical shelf 2', 'Flammables cabinet', 'Fridge door'].map((name, i) => ({ id: 'pl' + (i + 1), name }));
   const log = [{ id: 1, at: '2026-12-01T18:00:00Z', actor: 'demo.user@ubc.ca', action: 'Added box', entity: 'box', code: 'B001', details: 'M80-S1-R1-D1-B1' }];
-  return { units, boxes, samples, reagents, cell_batches, log };
+  return { units, boxes, samples, reagents, cell_batches, storage_places, log };
 }
 
 // ======================================================================
 // State
 // ======================================================================
 let API;
-const S = { path: location.hash, user: null, units: [], boxes: [], samples: [], reagents: [], cell_batches: [], rf: { q: '', kind: '', done: false, flag: '' }, moving: null, highlight: null, lastLoad: 0, sideOpen: false };
+const S = { path: location.hash, user: null, units: [], boxes: [], samples: [], reagents: [], cell_batches: [], storage_places: [], rf: { q: '', kind: '', done: false, flag: '' }, moving: null, highlight: null, lastLoad: 0, sideOpen: false };
 
 function indexData() {
   S.units.sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.name.localeCompare(b.name));
@@ -412,7 +421,7 @@ function render() {
     else if (v === 'cells') main.innerHTML = viewCells();
     else if (v === 'batch') main.innerHTML = viewBatch(a[0]);
     else if (v === 'activity') { main.innerHTML = '<div class="loading">Loading activity…</div>'; viewActivity(); }
-    else if (v === 'settings') { main.innerHTML = viewSettings(); loadMembers(); }
+    else if (v === 'settings') { main.innerHTML = viewSettings(); bindPlaces(); loadMembers(); }
     else { main.innerHTML = viewHome(); loadRecent(); }
   } catch (e) { console.error(e); main.innerHTML = `<div class="section">Something went wrong: ${esc(e.message)}</div>`; }
   if (S.highlight) {
@@ -649,6 +658,42 @@ async function viewActivity() {
 }
 
 // ---------- Settings ----------
+function viewPlaces() {
+  if (S.needsUpdate) return '';
+  if (S.needsUpdate4) return `<div class="section"><div class="sec-title">Reagent locations</div>${UPDATE_NOTE_4}</div>`;
+  const inUse = n => S.reagents.filter(x => active(x) && x.location === n).length, off = offList(S.reagents.filter(active));
+  return `<div class="section" id="places"><div class="sec-title">Reagent locations <span class="hint">the choices offered when someone adds a reagent</span></div>
+    <p class="muted small" style="margin-top:0">Add places like cupboards, bench shelves and the fridge door. Freezer and fridge shelves and tracked boxes are offered automatically. Renaming a place updates every reagent kept there.</p>
+    <div class="places">${[...S.storage_places].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })).map(p => `<div class="place-row"><input value="${esc(p.name)}" aria-label="Location name"><span class="muted small">${inUse(p.name)} in use</span><button class="btn small" data-act="rename-place" data-id="${p.id}">Rename</button><button class="btn small danger" data-act="delete-place" data-id="${p.id}">Delete</button></div>`).join('') || '<p class="muted">None yet.</p>'}
+      <form class="place-row" id="place-new"><input placeholder="e.g. Chemical shelf 1" aria-label="New location name" required><button class="btn small primary" type="submit">Add</button></form></div>
+    ${off.length ? `<div class="note" style="margin-top:14px"><b>Some reagents use a location that isn't on the list.</b> Choose what each one should be.</div><div class="places">${off.map((o, i) => `<div class="place-row"><span><b>${esc(o.text)}</b> <span class="muted">${o.rows.length} item${o.rows.length > 1 ? 's' : ''}</span></span>${placeChoice(o, i)}<button class="btn small" data-act="fix-place" data-i="${i}">Apply</button></div>`).join('')}</div>` : ''}</div>`;
+}
+function bindPlaces() {
+  $('#place-new')?.addEventListener('submit', ev => { ev.preventDefault(); const name = $('input', ev.target).value.trim(); guard(async () => {
+    if (!placeKey(name)) throw new Error('Type a name first.');
+    if (matchLocation(name)) throw new Error(`That's already on the list as “${joinLocation(matchLocation(name))}”.`);
+    await API.insert('storage_places', { name }); await refresh(); render(); $('#place-new input')?.focus(); toast('Location added.');
+  }); });
+}
+const PLACE_ACTIONS = {
+  'rename-place': el => guard(async () => {
+    const p = S.storage_places.find(y => y.id === el.dataset.id), name = $('input', el.closest('.place-row')).value.trim();
+    if (!placeKey(name)) throw new Error('Type a name first.');
+    if (name === p.name) return toast('Edit the name first, then click Rename.');
+    const have = matchLocation(name); if (have && have.base !== p.name) throw new Error(`That's already on the list as “${joinLocation(have)}”.`);
+    await API.update('storage_places', p.id, { name }); await refresh(); render(); toast('Renamed.');
+  }),
+  'delete-place': el => guard(async () => {
+    const p = S.storage_places.find(y => y.id === el.dataset.id); if (!await ask(`Remove “${p.name}” from the list?`)) return;
+    await API.remove('storage_places', p.id); await refresh(); render(); toast('Location removed.');
+  }),
+  'fix-place': el => guard(async () => {
+    const o = offList(S.reagents.filter(active))[+el.dataset.i], choice = $('select', el.closest('.place-row')).value; if (!choice) throw new Error('Choose a location first.');
+    const loc = await resolvePlace(choice, o.text);
+    for (const x of o.rows) if (x.location !== loc) await API.update('reagents', x.id, { location: loc });
+    await refresh(); render(); toast(`Updated ${o.rows.length} reagent${o.rows.length > 1 ? 's' : ''}.`);
+  }),
+};
 function viewSettings() {
   let h = `<h1>Settings</h1><div class="section"><div class="sec-title">Freezers and fridges <span class="hint">layout sets how many shelves, racks, rows and box places each one has</span></div>
     <div class="scroll"><table class="list"><thead><tr><th>Name</th><th>Code</th><th>Shelves</th><th>Racks / shelf</th><th>Rows / rack</th><th>Boxes / row</th><th></th></tr></thead><tbody>`;
@@ -658,6 +703,7 @@ function viewSettings() {
   h += `<tr data-uid="new"><td>${inp(null, 'name', 150, 'text')}</td><td>${inp(null, 'code', 64, 'text')}</td><td>${inp({ shelves: 3 }, 'shelves', 60)}</td><td>${inp({ racks_per_shelf: 4 }, 'racks_per_shelf', 60)}</td><td>${inp({ drawers_per_rack: 4 }, 'drawers_per_rack', 60)}</td><td>${inp({ boxes_per_drawer: 8 }, 'boxes_per_drawer', 60)}</td>
     <td><button class="btn small primary" data-act="save-unit" data-id="new">Add</button></td></tr></tbody></table></div>
     <p class="muted small">The code is used in location labels, e.g. M80-S1-R2-D3-B5-C7 = unit M80, shelf 1, rack 2, row 3 (D3), place 5, position C7. QR code signs use it too, so if you change a code, reprint that sign.</p></div>`;
+  h += viewPlaces();
   h += `<div class="section"><div class="sec-title">Lab members <span class="hint">only these emails can see or change anything</span></div><div id="members" class="muted">${DEMO ? 'Not used in demo mode.' : 'Loading…'}</div></div>`;
   if (!DEMO) h += `<div class="section"><div class="sec-title">Your password</div><form id="pw-form" class="form" style="max-width:340px"><label>New password<input type="password" name="pw" minlength="8" required autocomplete="new-password"></label><button class="btn primary" type="submit">Change password</button></form></div>`;
   return h;
@@ -857,6 +903,7 @@ const savable = row => Object.fromEntries(Object.entries(row).filter(([k]) => ha
 const DATE_FIELDS = ['date_received', 'date_opened', 'expiry_date'];
 const UPDATE_NOTE = `<div class="demo-note"><b>One setup step left.</b> The database needs updating before this page works. In Supabase, open SQL Editor, paste in <b>supabase/update-2-reagents-and-cell-bank.sql</b> from the GitHub repository and click Run. Then reload this page.</div>`;
 
+const UPDATE_NOTE_4 = `<div class="demo-note"><b>One setup step left.</b> To choose reagent locations from a fixed list, open SQL Editor in Supabase, paste in <b>supabase/update-4-fixed-locations.sql</b> from the GitHub repository and click Run. Then reload this page. Until then, locations can still be typed in.</div>`;
 const UPDATE_NOTE_3 = `<div class="demo-note"><b>One setup step left.</b> To add dilutions, how-to-use notes and links, open SQL Editor in Supabase, paste in <b>supabase/update-3-reagent-guidance.sql</b> from the GitHub repository and click Run. Then reload this page. Everything else works in the meantime.</div>`;
 
 const daysTo = d => d ? Math.round((new Date(d + 'T00:00') - new Date(today() + 'T00:00')) / 864e5) : null;
@@ -928,7 +975,7 @@ function viewReagents() {
   const f = S.rf, act = S.reagents.filter(active), n = k => act.filter(x => x.kind === k).length;
   const plural = { Antibody: 'Antibodies', Chemical: 'Chemicals', 'Stock / buffer': 'Stocks & buffers', 'Media / supplement': 'Media & supplements', Kit: 'Kits' };
   const tab = (k, label, c) => `<button class="btn small" data-act="reagent-tab" data-kind="${esc(k)}" aria-pressed="${f.kind === k}">${esc(label)} (${c})</button>`;
-  return `<h1>Reagents &amp; antibodies</h1>${S.needsUpdate3 ? UPDATE_NOTE_3 : ''}${HELP}
+  return `<h1>Reagents &amp; antibodies</h1>${S.needsUpdate3 ? UPDATE_NOTE_3 : S.needsUpdate4 ? UPDATE_NOTE_4 : ''}${HELP}
     <div class="btn-row" style="align-items:center"><button class="btn primary big" data-act="new-reagent" data-kind="Chemical">+ Add reagent</button><button class="btn primary big" data-act="new-reagent" data-kind="Antibody">+ Add antibody</button><button class="btn" data-act="import-reagents">Import from Excel…</button></div>
     <div class="section"><div class="tabs">${tab('', 'All', act.length)}${valuesOf(S.reagents, 'kind', KINDS).sort((a, b) => (KINDS.indexOf(a) + 99) % 99 - (KINDS.indexOf(b) + 99) % 99).filter(k => n(k) || f.kind === k).map(k => tab(k, plural[k] || k, n(k))).join('')}</div>
       <div class="filters"><input type="text" id="rf-q" placeholder="Filter by name, target, supplier, lot, location…" aria-label="Filter reagents" value="${esc(f.q)}">
@@ -955,11 +1002,44 @@ function readLocation(code) {
   const c = String(code || '').trim().toUpperCase();
   for (const u of S.units) {
     const pre = u.code.toUpperCase() + '-'; if (!c.startsWith(pre)) continue;
+    const sh = !isDewar(u) && /^S(\d+)$/.exec(c.slice(pre.length)); if (sh) return { text: `${u.name} › shelf ${+sh[1]}` };
     const m = (isDewar(u) ? /^R(\d+)-B(\d+)(?:-([A-Z]\d+))?$/ : /^S(\d+)-R(\d+)-D(\d+)-B(\d+)(?:-([A-Z]\d+))?$/).exec(c.slice(pre.length)); if (!m) continue;
     const l = isDewar(u) ? { shelf: 1, rack: +m[1], drawer: +m[2], slot: 1, pos: m[3] } : { shelf: +m[1], rack: +m[2], drawer: +m[3], slot: +m[4], pos: m[5] };
     return { text: placeText(u, l) + (l.pos ? ` › position ${l.pos}` : ''), box: S.slot.get(slotKey(u.id, l.shelf, l.rack, l.drawer, l.slot)) };
   }
   return null;
+}
+// Reagent locations come from a fixed list: places named in Settings, freezer and fridge shelves, and tracked boxes
+const placeKey = v => String(v ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+function locationGroups() {
+  const num = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+  return [
+    ['Lab locations', S.storage_places.map(p => [p.name, p.name]).sort((a, b) => num(a[0], b[0]))],
+    ['Freezer and fridge shelves', S.units.filter(u => !isDewar(u)).flatMap(u => Array.from({ length: u.shelves }, (_, i) => [`${u.code}-S${i + 1}`, `${u.name} › shelf ${i + 1}`]))],
+    ['Tracked boxes', S.boxes.filter(b => b.unit_id).sort((a, b) => num(a.box_code, b.box_code)).map(b => [boxLoc(b), `${b.box_code} · ${b.label || 'no label'} · ${boxLoc(b)}`])],
+  ].filter(g => g[1].length);
+}
+// Finds typed text on the list, ignoring capitals and punctuation. Returns { base, pos } or null.
+function matchLocation(text) {
+  const key = placeKey(text); if (!key) return null;
+  for (const [, opts] of locationGroups()) for (const [v] of opts) if (placeKey(v) === key) return { base: v, pos: '' };
+  const cut = /^(.+)-([A-Z]\d+)$/i.exec(String(text).trim()), box = cut && S.boxes.find(b => b.unit_id && placeKey(boxLoc(b)) === placeKey(cut[1]));
+  const pos = cut?.[2].toUpperCase(); return box && positions(box).includes(pos) ? { base: boxLoc(box), pos } : null;
+}
+const joinLocation = l => l.base + (l.pos ? '-' + l.pos : '');
+const locationOptions = (cur = '') => locationGroups().map(([g, opts]) => `<optgroup label="${g}">${opts.map(([v, t]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(t)}</option>`).join('')}</optgroup>`).join('');
+// Location text used by reagents but not on the list, grouped so that near-identical spellings are dealt with together
+function offList(rows) {
+  const out = new Map();
+  for (const x of rows) if (x.location && !matchLocation(x.location)) { const k = placeKey(x.location) || x.location; if (!out.has(k)) out.set(k, { text: x.location, rows: [] }); out.get(k).rows.push(x); }
+  return [...out.values()];
+}
+const placeChoice = (o, i, blank) => `<select data-off="${i}" aria-label="Location to use for ${esc(o.text)}"><option value="">Choose…</option><option value="new">Add “${esc(o.text)}” to the list</option>${blank ? '<option value="blank">Leave blank for now</option>' : ''}${locationOptions().replaceAll('value="', 'value="use:')}</select>`;
+async function resolvePlace(choice, text) { // returns the location to save
+  if (choice === 'blank') return null;
+  if (choice !== 'new') return choice.slice(4);
+  const have = matchLocation(text); if (have) return joinLocation(have);
+  await API.insert('storage_places', { name: text.trim() }); return text.trim();
 }
 const sameProduct = (a, b) => a.name.trim().toLowerCase() === b.name.trim().toLowerCase() && (a.catalog_no || '').trim().toLowerCase() === (b.catalog_no || '').trim().toLowerCase();
 // Which bottle to use first: already open, then soonest to expire, then oldest
@@ -1026,10 +1106,13 @@ function openReagentForm(x, title) {
   const two = (a, b) => `<div class="two">${field(a)}${field(b)}</div>`;
   const sel = (k, opts) => !hasField(k) ? '' : `<label>${REAGENT_LABELS[k]}<select name="${k}">${valuesOf([x], k).filter(v => !opts.includes(v)).concat(opts).map(o => `<option value="${esc(o)}" ${(x[k] || '') === o ? 'selected' : ''}>${esc(o || 'Not set')}</option>`).join('')}</select></label>`;
   const boxes = S.boxes.filter(b => b.unit_id).sort((a, b) => a.box_code.localeCompare(b.box_code, undefined, { numeric: true }));
+  const at = matchLocation(x.location), off = x.location && !at;
+  const locationFields = `<div class="two"><label>Location<select name="location"><option value="">Not set</option>${off ? `<option value="${esc(x.location)}" selected>${esc(x.location)} (not on the list)</option>` : ''}${locationOptions(at?.base)}</select></label>${field('storage')}</div>
+      <label id="rg-pos-wrap" hidden>Position in the box<select id="rg-pos"></select></label><p class="hint" style="margin:0">Location not listed? Save without one, then add it under Settings → Reagent locations.</p>`;
   openPanel(title, `<form id="rg-form" class="form"><p class="hint" style="margin:0">Only the name is required. Fill in what you know, and anyone can add the rest later.</p>
     <fieldset><legend>The basics</legend><div class="form"><label>Name<input name="name" required value="${esc(x.name)}"></label>
       <div class="three"><label>ID (write on container)<input name="reagent_code" required value="${esc(x.reagent_code)}"></label>${sel('kind', KINDS)}${sel('status', STOCK)}</div>
-      ${two('location', 'storage')}${boxes.length ? `<label>Kept in a tracked box?<select id="rg-box"><option value="">Choose a box to fill in the location…</option>${boxes.map(b => `<option value="${esc(boxLoc(b))}">${esc(`${b.box_code} · ${b.label || 'no label'} · ${boxLoc(b)}`)}</option>`).join('')}</select></label>` : ''}
+      ${S.needsUpdate4 ? `${two('location', 'storage')}${boxes.length ? `<label>Kept in a tracked box?<select id="rg-box"><option value="">Choose a box to fill in the location…</option>${boxes.map(b => `<option value="${esc(boxLoc(b))}">${esc(`${b.box_code} · ${b.label || 'no label'} · ${boxLoc(b)}`)}</option>`).join('')}</select></label>` : ''}` : locationFields}
       ${two('amount', 'expiry_date')}</div></fieldset>
     <fieldset id="ab-fields" ${x.kind === 'Antibody' ? '' : 'hidden'}><legend>Antibody details</legend><div class="form"><div class="two">${sel('ab_role', ['', 'Primary', 'Secondary'])}${field('target')}</div>${two('host', 'conjugate')}${two('wb_dilution', 'if_dilution')}${two('dilution', 'diluent')}${two('band_kda', 'validated_in')}${two('clonality', 'rrid')}</div></fieldset>
     <fieldset><legend>Help for the next person</legend><div class="form">${hasField('how_to_use') ? `<label>${REAGENT_LABELS.how_to_use}<textarea class="prose" name="how_to_use" placeholder="What would you tell someone using this for the first time?">${esc(x.how_to_use)}</textarea></label>` : ''}${two('recipe_ref', 'product_url')}${two('hazards', 'owner')}</div></fieldset>
@@ -1044,10 +1127,17 @@ function openReagentForm(x, title) {
       const id = form.elements.reagent_code; if (isNew && id.value === suggested) id.value = suggested = nextReagentCode(e.target.value);
     });
     $('#rg-box', body)?.addEventListener('change', e => { if (e.target.value) form.elements.location.value = e.target.value; });
+    const where = form.elements.location, pos = $('#rg-pos', body);
+    const showPos = keep => {
+      const b = S.boxes.find(y => y.unit_id && boxLoc(y) === where.value); $('#rg-pos-wrap', body).hidden = !b;
+      pos.innerHTML = '<option value="">Not set</option>' + (b ? positions(b).map(p => `<option ${p === keep ? 'selected' : ''}>${p}</option>`).join('') : '');
+    };
+    if (pos) { showPos(at?.pos); where.addEventListener('change', () => showPos('')); }
     form.addEventListener('submit', ev => {
       ev.preventDefault();
       guard(async () => {
         const f = new FormData(form), row = savable(Object.fromEntries(REAGENT_FIELDS.map(k => [k, nullIfEmpty(f.get(k))])));
+        if (pos?.value && row.location) row.location += '-' + pos.value;
         if (!row.name || !row.reagent_code) throw new Error('Name and ID are required.');
         if (row.product_url && !/^https?:\/\//i.test(row.product_url)) throw new Error('The product page needs to be a full link starting with https://');
         if (row.kind !== 'Antibody' && 'ab_role' in row) row.ab_role = null;
@@ -1109,10 +1199,23 @@ function openImport() {
         const wb = XLSX.read(await file.arrayBuffer(), { cellDates: true, dateNF: 'yyyy-mm-dd' });
         const plan = planImport(wb.SheetNames.map(n => ({ name: n, rows: XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: false, defval: '', dateNF: 'yyyy-mm-dd' }) })));
         if (!plan) throw new Error('No header row found. The file needs a column called Item, Name or Reagent, plus at least one other matching column.');
+        const off = S.needsUpdate4 ? [] : offList(plan.rows);
+        if (!S.needsUpdate4) for (const x of plan.rows) { const l = matchLocation(x.location); if (l) x.location = joinLocation(l); }
         out.innerHTML = `<div class="preview"><b>${plan.rows.length}</b> to add from “${esc(plan.sheet)}”${plan.skipped ? ` · ${plan.skipped} skipped (same name, catalogue # and lot already present)` : ''}${plan.unmapped.length ? `<br>Kept in Notes: ${esc(plan.unmapped.join(', '))}` : ''}</div>
           <div class="scroll" style="margin:10px 0"><table class="list"><thead><tr><th>ID</th><th>Name</th><th>Type</th><th>Location</th></tr></thead><tbody>${plan.rows.slice(0, 8).map(x => `<tr><td>${esc(x.reagent_code)}</td><td>${esc(x.name)}</td><td>${esc(x.kind)}</td><td>${esc(x.location)}</td></tr>`).join('')}</tbody></table>${plan.rows.length > 8 ? `<p class="muted small">…and ${plan.rows.length - 8} more</p>` : ''}</div>
-          <button class="btn primary" id="imp-go" ${plan.rows.length ? '' : 'disabled'}>Import ${plan.rows.length}</button>`;
-        $('#imp-go', body).addEventListener('click', e => { e.target.disabled = true; guard(async () => { try { await API.insert('reagents', plan.rows.map(savable)); } catch (x) { e.target.disabled = false; throw x; } await refresh(); closePanel(); render(); toast(`Imported ${plan.rows.length} reagents.`); }); });
+          ${off.length ? `<div class="note"><b>${off.length} location${off.length > 1 ? 's' : ''} in this file ${off.length > 1 ? "aren't" : "isn't"} on the lab's list.</b> Choose what to use for each one.</div><div class="places">${off.map((o, i) => `<div class="place-row"><span><b>${esc(o.text)}</b> <span class="muted">${o.rows.length} item${o.rows.length > 1 ? 's' : ''}</span></span>${placeChoice(o, i, true)}</div>`).join('')}</div>` : ''}
+          <button class="btn primary" id="imp-go" ${plan.rows.length && !off.length ? '' : 'disabled'}>Import ${plan.rows.length}</button>`;
+        const picks = $$('[data-off]', out); picks.forEach(p => p.addEventListener('change', () => { $('#imp-go', body).disabled = picks.some(q => !q.value); }));
+        const place = async () => {
+          for (const p of picks) {
+            const o = off[+p.dataset.off]; if (o.done) continue;
+            const loc = await resolvePlace(p.value, o.text); await refresh();
+            for (const x of o.rows) { if (loc === null) x.notes = [x.notes, 'Location in file: ' + x.location].filter(Boolean).join(' · '); x.location = loc; }
+            o.done = p.disabled = true;
+          }
+          picks.length = 0;
+        };
+        $('#imp-go', body).addEventListener('click', e => { e.target.disabled = true; guard(async () => { try { await place(); await API.insert('reagents', plan.rows.map(savable)); } catch (x) { e.target.disabled = false; throw x; } await refresh(); closePanel(); render(); toast(`Imported ${plan.rows.length} reagents.`); }); });
       } catch (e) { out.textContent = ''; throw e; }
     }));
   });
@@ -1325,7 +1428,7 @@ const ACTIONS = {
     if (!await ask(`Permanently delete the record for ${s.sample_code}? Use this only for entries made by mistake.`)) return;
     await API.remove('samples', s.id); await refresh(); closePanel(); render(); toast('Record deleted.');
   }),
-  ...STOCK_ACTIONS,
+  ...STOCK_ACTIONS, ...PLACE_ACTIONS,
   'cancel-move': () => { S.moving = null; render(); },
   'export': () => guard(exportXlsx),
   'sign-out': () => guard(async () => { await API.signOut(); location.hash = ''; location.reload(); }),

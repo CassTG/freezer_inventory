@@ -21,7 +21,8 @@ Samples are de-identified. Use coded participant IDs only. Never put names or ot
 The script is safe to run again: it skips anything that already exists.
 
 4. Do the same with `supabase/update-2-reagents-and-cell-bank.sql` (nothing to edit). It adds reagents and antibodies, the cell bank and the cell dewar. 
-5. Then do the same with `supabase/update-3-reagent-guidance.sql`, which adds dilutions, how-to-use notes and links for reagents. **If your tracker is already running, only run the update scripts you haven't run yet.**
+5. Then do the same with `supabase/update-3-reagent-guidance.sql`, which adds dilutions, how-to-use notes and links for reagents. 
+6. Then do the same with `supabase/update-4-fixed-locations.sql`, which adds the fixed list of reagent locations (managed under **Settings → Reagent locations**). **If your tracker is already running, only run the update scripts you haven't run yet.**
 
 ### 2. Lock down sign-ups
 
