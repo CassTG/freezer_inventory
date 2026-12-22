@@ -20,7 +20,8 @@ Samples are de-identified. Use coded participant IDs only. Never put names or ot
 
 The script is safe to run again: it skips anything that already exists.
 
-4. Do the same with `supabase/update-2-reagents-and-cell-bank.sql` (nothing to edit). It adds reagents and antibodies, the cell bank and the cell dewar. **If your tracker is already running, this is the only script you need.**
+4. Do the same with `supabase/update-2-reagents-and-cell-bank.sql` (nothing to edit). It adds reagents and antibodies, the cell bank and the cell dewar. 
+5. Then do the same with `supabase/update-3-reagent-guidance.sql`, which adds dilutions, how-to-use notes and links for reagents. **If your tracker is already running, only run the update scripts you haven't run yet.**
 
 ### 2. Lock down sign-ups
 
@@ -84,6 +85,8 @@ In Supabase, go to **Authentication** → **URL Configuration** and set **Site U
 | Move a box | Open the box → **Move box** → click an empty slot in any rack |
 | Add a reagent or antibody | **Reagents** → **+ Add**. Write the reagent ID (R012) on the container. One entry per bottle or lot. |
 | Import a reagent list | **Reagents** → **Import from Excel**. You see a preview before anything is saved. |
+| Use a reagent | Click it for where it is, how to use it, which lot to use first and matching secondaries. Antibodies have a dilution calculator. |
+| Fill in gaps | **Reagents** → **Missing info** lists entries without a location, storage temperature or antibody details |
 | Flag a reagent | Click it → Running low / Ordered / Finished |
 | Record a freeze-down | **Cell bank** → **+ Add freeze-down**, then choose the box and number of vials |
 | Thaw a vial | **Cell bank** → batch → vial → **Thawed** |

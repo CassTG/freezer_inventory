@@ -74,7 +74,8 @@ async function makeSupabase() {
       };
       const [units, boxes, samples, reagents, batches] = await Promise.all([all('units', 'sort_order'), all('boxes', 'box_code'), all('samples', 'sample_code'),
         optional('reagents', 'reagent_code'), optional('cell_batches', 'batch_code')]);
-      return { units, boxes, samples, reagents: reagents || [], cell_batches: batches || [], needsUpdate: !reagents || !batches };
+      const probe = reagents ? (await sb.from('reagents').select(NEW_FIELDS.join(',')).limit(1)).error : null;
+      return { units, boxes, samples, reagents: reagents || [], cell_batches: batches || [], needsUpdate: !reagents || !batches, needsUpdate3: probe?.code === '42703' };
     },
     async insert(table, rows) { return chk(await sb.from(table).insert(rows).select()); },
     async update(table, id, patch) { return chk(await sb.from(table).update(patch).eq('id', id).select()); },
@@ -91,7 +92,7 @@ async function makeSupabase() {
 }
 
 function makeDemo() {
-  const KEY = 'sample-tracker-demo-v2';
+  const KEY = 'sample-tracker-demo-v3';
   const user = { email: 'demo.user@ubc.ca' };
   let db = null;
   try { db = JSON.parse(localStorage.getItem(KEY)); } catch { /* storage unavailable */ }
@@ -160,7 +161,7 @@ function makeDemo() {
     async session() { return user; },
     async signIn() { return user; }, async signOut() { localStorage.removeItem(KEY); location.reload(); },
     async isMember() { return true; },
-    async loadAll() { await delay(); return clone({ units: db.units, boxes: db.boxes, samples: db.samples, reagents: db.reagents, cell_batches: db.cell_batches, needsUpdate: false }); },
+    async loadAll() { await delay(); return clone({ units: db.units, boxes: db.boxes, samples: db.samples, reagents: db.reagents, cell_batches: db.cell_batches, needsUpdate: false, needsUpdate3: false }); },
     async insert(table, rows) {
       await delay(); rows = Array.isArray(rows) ? rows : [rows];
       const made = [];
@@ -237,9 +238,11 @@ function seedDemo() {
   for (let i = 0; i < 2; i++) add(`${cell_batches[0].batch_code}-0${i + 1}`, 'b5', 'A' + (i + 1), { sample_type: 'Cell vial', cell_batch_id: 'c1', stored_by: people[1], date_stored: '2026-09-14' });
   for (let i = 0; i < 6; i++) add(`${cell_batches[1].batch_code}-0${i + 1}`, 'b5', 'B' + (i + 1), { sample_type: 'Cell vial', cell_batch_id: 'c2', stored_by: people[1], date_stored: '2026-11-02' });
   const reagents = [
-    { id: 'r1', reagent_code: 'R001', name: 'Demo anti-target A', kind: 'Antibody', supplier: 'Demo supplier', catalog_no: 'AB-100', lot_no: '12', storage: '-20 °C', location: 'M20-S1-R1-D1-B1', amount: '100 µL', status: 'In stock', date_opened: '2026-10-05', expiry_date: '2027-10-01', target: 'Target A', host: 'Rabbit', clonality: 'Polyclonal', dilution: 'WB 1:1000', validated_in: 'Demo tissue' },
-    { id: 'r2', reagent_code: 'R002', name: 'Demo protease inhibitor', kind: 'Chemical', form: 'Tablet', supplier: 'Demo supplier', catalog_no: 'PI-20', lot_no: '7', storage: '4 °C', location: 'F4 door', amount: '3 tablets', status: 'Running low', expiry_date: '2027-03-01' },
-    { id: 'r3', reagent_code: 'R003', name: 'Demo wash buffer', kind: 'Stock / buffer', form: '10x solution', storage: 'RT', location: 'RT-C3-S2', amount: '500 mL', status: 'In stock', expiry_date: '2026-11-30' },
+    { id: 'r1', reagent_code: 'R001', name: 'Demo anti-target A', kind: 'Antibody', ab_role: 'Primary', supplier: 'Demo supplier', catalog_no: 'AB-100', lot_no: '12', storage: '-20 °C', location: 'M20-S1-R1-D1-B1-A1', amount: '100 µL', status: 'In stock', date_received: '2026-09-28', date_opened: '2026-10-05', expiry_date: '2027-10-01', target: 'Target A', host: 'Rabbit', clonality: 'Polyclonal', conjugate: 'Unconjugated', wb_dilution: '1:1000', if_dilution: '1:200', diluent: 'Demo antibody buffer', band_kda: '32', validated_in: 'Demo tissue', how_to_use: 'Example text: keep on ice while in use.\nSpin briefly before opening.\nReturn to the freezer straight away.' },
+    { id: 'r4', reagent_code: 'R004', name: 'Demo anti-target A', kind: 'Antibody', ab_role: 'Primary', supplier: 'Demo supplier', catalog_no: 'AB-100', lot_no: '15', storage: '-20 °C', location: 'M20-S1-R1-D1-B1-A2', amount: '100 µL', status: 'In stock', date_received: '2026-12-01', expiry_date: '2028-02-01', target: 'Target A', host: 'Rabbit', wb_dilution: '1:1000' },
+    { id: 'r5', reagent_code: 'R005', name: 'Demo anti-rabbit HRP', kind: 'Antibody', ab_role: 'Secondary', supplier: 'Demo supplier', catalog_no: 'AB-900', lot_no: '3', storage: '4 °C', location: 'Fridge door', amount: '1 mL', status: 'In stock', date_opened: '2026-11-01', expiry_date: '2027-08-01', target: 'Rabbit IgG', host: 'Goat', conjugate: 'HRP', wb_dilution: '1:5000 to 1:10000' },
+    { id: 'r2', reagent_code: 'R002', name: 'Demo protease inhibitor', kind: 'Chemical', form: 'Tablet', supplier: 'Demo supplier', catalog_no: 'PI-20', lot_no: '7', storage: '4 °C', location: 'Fridge door', amount: '3 tablets', status: 'Running low', expiry_date: '2027-03-01', how_to_use: 'Example text: add one tablet to 10 mL of buffer just before use.' },
+    { id: 'r3', reagent_code: 'R003', name: 'Demo wash buffer', kind: 'Stock / buffer', form: '10x solution', storage: 'RT', amount: '500 mL', status: 'In stock', expiry_date: '2026-11-30', recipe_ref: 'Recipe master document, section 1' },
   ];
   const log = [{ id: 1, at: '2026-12-01T18:00:00Z', actor: 'demo.user@ubc.ca', action: 'Added box', entity: 'box', code: 'B001', details: 'M80-S1-R1-D1-B1' }];
   return { units, boxes, samples, reagents, cell_batches, log };
@@ -249,7 +252,7 @@ function seedDemo() {
 // State
 // ======================================================================
 let API;
-const S = { path: location.hash, user: null, units: [], boxes: [], samples: [], reagents: [], cell_batches: [], rf: { q: '', kind: '', done: false }, moving: null, highlight: null, lastLoad: 0, sideOpen: false };
+const S = { path: location.hash, user: null, units: [], boxes: [], samples: [], reagents: [], cell_batches: [], rf: { q: '', kind: '', done: false, flag: '' }, moving: null, highlight: null, lastLoad: 0, sideOpen: false };
 
 function indexData() {
   S.units.sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.name.localeCompare(b.name));
@@ -806,12 +809,19 @@ function openEditSample(id) {
 // ======================================================================
 const REAGENT_LABELS = { reagent_code: 'Reagent ID', name: 'Name', kind: 'Type', status: 'Status', location: 'Location', storage: 'Storage temperature', amount: 'Amount', form: 'Form / concentration',
   supplier: 'Supplier', catalog_no: 'Catalogue #', lot_no: 'Lot #', date_received: 'Date received', date_opened: 'Date opened', expiry_date: 'Expiry date',
-  target: 'Target', host: 'Host species', clonality: 'Clonality', conjugate: 'Conjugate', dilution: 'Working dilution', validated_in: 'Validated in',
-  hazards: 'Hazards', used_in: 'Used in', owner: 'Owner', notes: 'Notes' };
+  how_to_use: 'How to use it', recipe_ref: 'Recipe', product_url: 'Product page or datasheet',
+  ab_role: 'Primary or secondary', target: 'Target', host: 'Host species', wb_dilution: 'Western blot dilution', if_dilution: 'Immunofluorescence dilution', dilution: 'Other dilutions', diluent: 'Dilute in',
+  band_kda: 'Expected band (kDa)', conjugate: 'Conjugate', clonality: 'Clonality', validated_in: 'Works in (tested by us)', rrid: 'RRID',
+  hazards: 'Hazards and protection', used_in: 'Used in', owner: 'Who to ask', notes: 'Notes' };
 const REAGENT_FIELDS = Object.keys(REAGENT_LABELS);
-const AB_FIELDS = ['target', 'host', 'clonality', 'conjugate', 'dilution', 'validated_in'];
+const NEW_FIELDS = ['how_to_use', 'recipe_ref', 'product_url', 'ab_role', 'wb_dilution', 'if_dilution', 'diluent', 'band_kda', 'rrid']; // added by update 3
+const AB_FIELDS = ['ab_role', 'target', 'host', 'wb_dilution', 'if_dilution', 'dilution', 'diluent', 'band_kda', 'conjugate', 'clonality', 'validated_in', 'rrid'];
+const hasField = k => !S.needsUpdate3 || !NEW_FIELDS.includes(k);
+const savable = row => Object.fromEntries(Object.entries(row).filter(([k]) => hasField(k)));
 const DATE_FIELDS = ['date_received', 'date_opened', 'expiry_date'];
 const UPDATE_NOTE = `<div class="demo-note"><b>One setup step left.</b> The database needs updating before this page works. In Supabase, open SQL Editor, paste in <b>supabase/update-2-reagents-and-cell-bank.sql</b> from the GitHub repository and click Run. Then reload this page.</div>`;
+
+const UPDATE_NOTE_3 = `<div class="demo-note"><b>One setup step left.</b> To add dilutions, how-to-use notes and links, open SQL Editor in Supabase, paste in <b>supabase/update-3-reagent-guidance.sql</b> from the GitHub repository and click Run. Then reload this page. Everything else works in the meantime.</div>`;
 
 const daysTo = d => d ? Math.round((new Date(d + 'T00:00') - new Date(today() + 'T00:00')) / 864e5) : null;
 const active = x => x.status !== 'Finished';
@@ -827,9 +837,9 @@ const valuesOf = (rows, k, extra = []) => [...new Set([...extra, ...rows.map(x =
 function viewAlerts() {
   const low = S.reagents.filter(x => x.status === 'Running low').length, exp = S.reagents.filter(isExpired).length, soon = S.reagents.filter(isExpiring).length;
   const cells = S.cell_batches.filter(c => { const n = vialsLeft(c.id).length; return n > 0 && n <= LOW_VIALS; }).length;
-  const items = [[low, 'reagents running low', 'reagents'], [exp, 'reagents expired', 'reagents'], [soon, 'reagents expiring within 60 days', 'reagents'], [cells, `cell batches with ${LOW_VIALS} vials or fewer`, 'cells']].filter(i => i[0]);
+  const items = [[low, 'reagents running low', 'reagents', 'low'], [exp, 'reagents expired', 'reagents', 'expired'], [soon, 'reagents expiring within 60 days', 'reagents', 'soon'], [cells, `cell batches with ${LOW_VIALS} vials or fewer`, 'cells']].filter(i => i[0]);
   if (!items.length) return '';
-  return `<div class="section"><div class="sec-title">Needs attention</div><div class="chips">${items.map(([n, t, to]) => `<button class="btn small" data-act="go" data-href="#/${to}"><b>${n}</b> ${t}</button>`).join('')}</div></div>`;
+  return `<div class="section"><div class="sec-title">Needs attention</div><div class="chips">${items.map(([n, t, to, flag]) => `<button class="btn small" ${flag ? `data-act="reagent-flag" data-flag="${flag}"` : `data-act="go" data-href="#/${to}"`}><b>${n}</b> ${t}</button>`).join('')}</div></div>`;
 }
 
 function reagentTable(rows) {
@@ -839,25 +849,57 @@ function reagentTable(rows) {
     <td>${esc(x.location)}</td><td>${esc([x.supplier, x.catalog_no].filter(Boolean).join(' · '))}</td><td>${esc(x.lot_no)}</td><td>${expiryCell(x)}</td></tr>`;
   return h + '</tbody></table></div>';
 }
+const dilutionOf = x => x.wb_dilution || x.if_dilution || x.dilution;
+// The essentials a new person needs before they can use something
+function missingInfo(x) {
+  const need = { location: 'location', storage: 'storage temperature', ...(x.kind === 'Antibody' ? { target: 'target', host: 'host species' } : {}) };
+  const out = Object.keys(need).filter(k => !x[k]).map(k => need[k]);
+  if (x.kind === 'Antibody' && !dilutionOf(x)) out.push('a dilution');
+  return out;
+}
+const FLAGS = { low: ['Running low', x => x.status === 'Running low'], expired: ['Expired', isExpired], soon: ['Expiring soon', isExpiring], missing: ['Missing info', x => active(x) && missingInfo(x).length > 0] };
 function filteredReagents() {
   const f = S.rf, words = f.q.toLowerCase().split(/\s+/).filter(Boolean);
-  return S.reagents.filter(x => (f.done || active(x)) && (!f.kind || x.kind === f.kind) && words.every(w => REAGENT_FIELDS.some(k => String(x[k] ?? '').toLowerCase().includes(w))))
+  return S.reagents.filter(x => (f.done || active(x)) && (!f.kind || x.kind === f.kind) && (!f.flag || FLAGS[f.flag][1](x)) && words.every(w => REAGENT_FIELDS.some(k => String(x[k] ?? '').toLowerCase().includes(w))))
     .sort((a, b) => a.name.localeCompare(b.name) || a.reagent_code.localeCompare(b.reagent_code));
 }
+function antibodyTable(rows) {
+  if (!rows.length) return '<div class="muted">None to show.</div>';
+  let h = `<div class="scroll"><table class="list"><thead><tr><th>Antibody</th><th>Role</th><th>Target</th><th>Host</th><th>Western</th><th>IF</th><th>Status</th><th>Location</th><th>Lot</th><th>ID</th></tr></thead><tbody>`;
+  for (const x of rows) h += `<tr class="click" data-act="open-reagent" data-id="${x.id}"><td><b>${esc(x.name)}</b></td><td>${esc(x.ab_role)}</td><td>${esc(x.target)}</td><td>${esc(x.host)}</td><td>${esc(x.wb_dilution || x.dilution)}</td><td>${esc(x.if_dilution)}</td>
+    <td>${stockPill(x)}${isExpired(x) ? ' <span class="status bad">Expired</span>' : ''}</td><td>${esc(x.location)}</td><td>${esc(x.lot_no)}</td><td>${esc(x.reagent_code)}</td></tr>`;
+  return h + '</tbody></table></div>';
+}
+const HELP = `<details class="section help"><summary>New here? How to use this page</summary>
+  <ol><li><b>Find it.</b> Type a name, target or supplier in the filter box, then click the row.</li>
+    <li><b>Check it.</b> The panel shows where it is, how to use it, and a warning if it's expired. Match the ID on the container (e.g. R012) to the one on screen.</li>
+    <li><b>Opening a new one?</b> Click <b>I just opened it</b> so everyone knows its age.</li>
+    <li><b>Getting low?</b> Click <b>Running low</b> while there's still some left. If you use the last of it, click <b>Finished</b>.</li>
+    <li><b>Not sure?</b> Ask the person listed under “Who to ask” before you use it. For anything hazardous, read its safety data sheet first.</li></ol>
+  <dl><dt>Primary and secondary antibodies</dt><dd>The primary binds your protein. The secondary binds the primary and carries the signal, such as HRP or a fluorescent dye.</dd>
+    <dt>Host species</dt><dd>The animal the antibody was made in. A rabbit primary needs an anti-rabbit secondary.</dd>
+    <dt>Dilution, such as 1:1000</dt><dd>One part antibody in 1000 parts total. For 5 mL at 1:1000, use 5 µL of antibody.</dd>
+    <dt>Lot number</dt><dd>The manufacturer's batch, printed on the label. Lots can behave differently, so record it in your notes and avoid switching lots partway through a study.</dd>
+    <dt>Catalogue number</dt><dd>The supplier's product code. You need it to reorder exactly the same thing.</dd>
+    <dt>RRID</dt><dd>A unique ID for an antibody. Many journals ask for it in the methods section.</dd></dl></details>`;
 function viewReagents() {
   if (S.needsUpdate) return '<h1>Reagents &amp; antibodies</h1>' + UPDATE_NOTE;
-  return `<h1>Reagents &amp; antibodies</h1><p class="muted">One entry per bottle or lot. Write the reagent ID (e.g. R012) on the container.</p>
+  const f = S.rf, act = S.reagents.filter(active), n = k => act.filter(x => x.kind === k).length;
+  const plural = { Antibody: 'Antibodies', Chemical: 'Chemicals', 'Stock / buffer': 'Stocks & buffers', 'Media / supplement': 'Media & supplements', Kit: 'Kits' };
+  const tab = (k, label, c) => `<button class="btn small" data-act="reagent-tab" data-kind="${esc(k)}" aria-pressed="${f.kind === k}">${esc(label)} (${c})</button>`;
+  return `<h1>Reagents &amp; antibodies</h1>${S.needsUpdate3 ? UPDATE_NOTE_3 : ''}${HELP}
     <div class="btn-row"><button class="btn primary" data-act="new-reagent" data-kind="Chemical">+ Add reagent</button><button class="btn" data-act="new-reagent" data-kind="Antibody">+ Add antibody</button><button class="btn" data-act="import-reagents">Import from Excel…</button></div>
-    <div class="section"><div class="filters"><input type="text" id="rf-q" placeholder="Filter by name, target, supplier, lot, location…" aria-label="Filter reagents" value="${esc(S.rf.q)}">
-      <select id="rf-kind" aria-label="Type"><option value="">All types</option>${valuesOf(S.reagents, 'kind', KINDS).map(k => `<option ${S.rf.kind === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select>
-      <label><input type="checkbox" id="rf-done" ${S.rf.done ? 'checked' : ''}> Show finished</label></div>
+    <div class="section"><div class="tabs">${tab('', 'All', act.length)}${valuesOf(S.reagents, 'kind', KINDS).sort((a, b) => (KINDS.indexOf(a) + 99) % 99 - (KINDS.indexOf(b) + 99) % 99).filter(k => n(k) || f.kind === k).map(k => tab(k, plural[k] || k, n(k))).join('')}</div>
+      <div class="filters"><input type="text" id="rf-q" placeholder="Filter by name, target, supplier, lot, location…" aria-label="Filter reagents" value="${esc(f.q)}">
+      <select id="rf-flag" aria-label="Show only"><option value="">Everything</option>${Object.entries(FLAGS).map(([k, [label, test]]) => `<option value="${k}" ${f.flag === k ? 'selected' : ''}>${label} (${act.filter(test).length})</option>`).join('')}</select>
+      <label><input type="checkbox" id="rf-done" ${f.done ? 'checked' : ''}> Show finished</label></div>
       <div id="rf-table"></div></div>`;
 }
 function bindReagents() {
   if (!$('#rf-table')) return;
-  const draw = () => { const rows = filteredReagents(); $('#rf-table').innerHTML = `<p class="muted small">${rows.length} shown</p>` + reagentTable(rows); };
+  const draw = () => { const rows = filteredReagents(); $('#rf-table').innerHTML = `<p class="muted small">${rows.length} shown · click a row for details</p>` + (S.rf.kind === 'Antibody' ? antibodyTable : reagentTable)(rows); };
   $('#rf-q').addEventListener('input', e => { S.rf.q = e.target.value; draw(); });
-  $('#rf-kind').addEventListener('change', e => { S.rf.kind = e.target.value; draw(); });
+  $('#rf-flag').addEventListener('change', e => { S.rf.flag = e.target.value; draw(); });
   $('#rf-done').addEventListener('change', e => { S.rf.done = e.target.checked; draw(); });
   draw();
 }
@@ -867,42 +909,103 @@ function loadHistory(code) {
     const el = $('#stock-hist'); if (el && el.dataset.code === code) el.innerHTML = html;
   };
 }
+// Turns a code such as M20-S1-R1-D2-B3-A4 into words, and finds the box if there is one
+function readLocation(code) {
+  const c = String(code || '').trim().toUpperCase();
+  for (const u of S.units) {
+    const pre = u.code.toUpperCase() + '-'; if (!c.startsWith(pre)) continue;
+    const m = (isDewar(u) ? /^R(\d+)-B(\d+)(?:-([A-Z]\d+))?$/ : /^S(\d+)-R(\d+)-D(\d+)-B(\d+)(?:-([A-Z]\d+))?$/).exec(c.slice(pre.length)); if (!m) continue;
+    const l = isDewar(u) ? { shelf: 1, rack: +m[1], drawer: +m[2], slot: 1, pos: m[3] } : { shelf: +m[1], rack: +m[2], drawer: +m[3], slot: +m[4], pos: m[5] };
+    return { text: placeText(u, l) + (l.pos ? ` › position ${l.pos}` : ''), box: S.slot.get(slotKey(u.id, l.shelf, l.rack, l.drawer, l.slot)) };
+  }
+  return null;
+}
+const sameProduct = (a, b) => a.name.trim().toLowerCase() === b.name.trim().toLowerCase() && (a.catalog_no || '').trim().toLowerCase() === (b.catalog_no || '').trim().toLowerCase();
+// Which bottle to use first: already open, then soonest to expire, then oldest
+function lotsOf(x) {
+  const usable = S.reagents.filter(y => sameProduct(x, y) && ['In stock', 'Running low'].includes(y.status) && !isExpired(y));
+  return usable.sort((a, b) => !!b.date_opened - !!a.date_opened || (a.expiry_date || '9999').localeCompare(b.expiry_date || '9999') || (a.date_received || '9999').localeCompare(b.date_received || '9999') || a.reagent_code.localeCompare(b.reagent_code));
+}
+function secondariesFor(x) {
+  if (x.kind !== 'Antibody' || x.ab_role !== 'Primary' || !x.host) return [];
+  const host = x.host.trim().toLowerCase().replace(/[^a-z0-9 ]/g, ''); if (!host) return [];
+  const re = new RegExp(`\\b${host}\\b`);
+  return S.reagents.filter(y => y.kind === 'Antibody' && y.ab_role === 'Secondary' && ['In stock', 'Running low'].includes(y.status) && !isExpired(y) && re.test(String(y.target || '').toLowerCase()));
+}
+function dilutionsOf(x) { // [{ use, factor }]
+  const out = [];
+  for (const [k, use] of [['wb_dilution', 'Western blot'], ['if_dilution', 'Immunofluorescence'], ['dilution', 'Other']])
+    for (const m of String(x[k] || '').matchAll(/\b1\s*:\s*(\d[\d,]*)/g)) { const n = +m[1].replace(/,/g, ''); if (n > 0 && !out.some(o => o.use === use && o.factor === n)) out.push({ use, factor: n }); }
+  return out;
+}
+const linkOrText = v => /^https?:\/\/\S+$/i.test(v) ? `<a href="${esc(v)}" target="_blank" rel="noopener noreferrer">Open link ↗</a>` : esc(v);
+const reagentLink = (y, extra = '') => `<li><a href="#" data-act="open-reagent" data-id="${y.id}">${esc(y.reagent_code)} · ${esc(y.name)}</a> <span class="muted">${esc([y.lot_no && 'lot ' + y.lot_no, y.location, ...[].concat(extra)].filter(Boolean).join(' · '))}</span></li>`;
+
 function openReagent(id) {
   const x = S.reagents.find(y => y.id === id); if (!x) return;
-  const show = REAGENT_FIELDS.filter(k => !['reagent_code', 'name', 'status', 'location'].includes(k) && (x[k] ?? '') !== '');
-  openPanel(`${x.reagent_code} · ${x.name}`, `<div class="loc">${esc(x.location || 'No location entered')}</div>
-    <dl class="kv"><dt>Status</dt><dd>${stockPill(x)}</dd>${show.map(k => `<dt>${REAGENT_LABELS[k]}</dt><dd>${k === 'expiry_date' ? expiryCell(x) : esc(x[k])}</dd>`).join('')}
-      <dt>Last changed</dt><dd>${esc(fmtTime(x.updated_at))} ${x.updated_by ? 'by ' + esc(x.updated_by) : ''}</dd></dl>
-    <h3>Mark as</h3><div class="btn-row">${STOCK.filter(st => st !== x.status).map(st => `<button class="btn small" data-act="reagent-status" data-id="${x.id}" data-status="${st}">${st}</button>`).join('')}${x.date_opened ? '' : `<button class="btn small" data-act="reagent-opened" data-id="${x.id}">Opened today</button>`}</div>
+  const loc = readLocation(x.location), lots = lotsOf(x), first = lots[0], sec = secondariesFor(x), dil = dilutionsOf(x), miss = active(x) ? missingInfo(x) : [];
+  const usable = ['In stock', 'Running low'].includes(x.status);
+  const why = !usable || !first || first.id === x.id ? '' : first.date_opened && !x.date_opened ? "it's already open"
+    : (first.expiry_date || '9999') < (x.expiry_date || '9999') ? 'it expires sooner' : (first.date_received || '9999') < (x.date_received || '9999') ? "it's been here longer" : '';
+  const kv = keys => { const rows = keys.filter(k => (x[k] ?? '') !== ''); return rows.length ? `<dl class="kv">${rows.map(k => `<dt>${REAGENT_LABELS[k]}</dt><dd>${k === 'expiry_date' ? expiryCell(x) : ['product_url', 'recipe_ref'].includes(k) ? linkOrText(x[k]) : esc(x[k])}</dd>`).join('')}</dl>` : ''; };
+  const block = (title, html) => html ? `<h3>${title}</h3>${html}` : '';
+  openPanel(`${x.reagent_code} · ${x.name}`, `
+    ${isExpired(x) ? `<div class="alert bad"><b>Expired ${esc(x.expiry_date)}.</b> Check with ${esc(x.owner || 'a senior lab member')} before using it.</div>` : ''}
+    ${x.status === 'Finished' ? '<div class="alert">This one is finished. It is kept here for its lot number.</div>' : x.status === 'Ordered' ? '<div class="alert">This has been ordered but hasn\'t arrived yet.</div>' : ''}
+    ${why ? `<div class="alert">Use <a href="#" data-act="open-reagent" data-id="${first.id}"><b>${esc(first.reagent_code)}</b>${first.lot_no ? ` (lot ${esc(first.lot_no)})` : ''}</a> first: ${why}. If your study has been using a particular lot, stay with that one.</div>` : ''}
+    <div class="find"><div class="muted small">Where to find it</div><div class="where">${esc(loc ? loc.text : x.location || 'No location entered yet')}</div>${loc ? `<div class="code">${esc(x.location)}</div>` : ''}
+      ${x.storage ? `<div>Keep at <b>${esc(x.storage)}</b></div>` : ''}${loc?.box ? `<div style="margin-top:8px"><button class="btn small" data-act="open-box" data-id="${loc.box.id}">Open box ${esc(loc.box.box_code)}</button></div>` : ''}</div>
+    <p style="margin:0 0 12px">${stockPill(x)} ${esc(x.amount || '')}</p>
+    ${x.hazards ? `<div class="alert bad"><b>Hazards and protection:</b> ${esc(x.hazards)}</div>` : ''}
+    ${block('How to use it', (x.how_to_use ? `<p class="howto">${esc(x.how_to_use)}</p>` : '') + (x.kind === 'Antibody' ? kv(['wb_dilution', 'if_dilution', 'dilution', 'diluent', 'band_kda', 'validated_in']) : '') + kv(['form', 'recipe_ref', 'used_in', 'product_url']))}
+    ${dil.length ? `<h3>Dilution calculator</h3><div class="calc"><label for="calc-vol">Final volume</label><input id="calc-vol" type="number" min="0" step="any" value="5"> mL</div><div id="calc-out" aria-live="polite"></div>` : ''}
+    ${block('Matching secondaries in stock', sec.length ? `<ul>${sec.map(y => reagentLink(y, [y.conjugate, y.wb_dilution && 'WB ' + y.wb_dilution, y.if_dilution && 'IF ' + y.if_dilution])).join('')}</ul>` : '')}
+    ${active(x) ? `<h3>Tell the lab</h3><div class="btn-row">${x.date_opened || !usable ? '' : `<button class="btn small" data-act="reagent-opened" data-id="${x.id}">I just opened it</button>`}${STOCK.filter(st => st !== x.status).map(st => `<button class="btn small" data-act="reagent-status" data-id="${x.id}" data-status="${st}">${st}</button>`).join('')}</div>` : `<div class="btn-row"><button class="btn small" data-act="reagent-status" data-id="${x.id}" data-status="In stock">Put back in stock</button></div>`}
+    ${miss.length ? `<div class="alert">Missing ${esc(miss.join(', '))}. If you know it, <a href="#" data-act="edit-reagent" data-id="${x.id}">fill it in</a>.</div>` : ''}
+    ${block('Details', kv(['kind', 'ab_role', 'target', 'host', 'conjugate', 'clonality', 'supplier', 'catalog_no', 'lot_no', 'rrid', 'date_received', 'date_opened', 'expiry_date', 'owner', 'notes']))}
+    ${block('Other lots', (l => l.length ? `<ul>${l.map(y => reagentLink(y, y.status)).join('')}</ul>` : '')(S.reagents.filter(y => y.id !== x.id && sameProduct(x, y))))}
     <div class="btn-row"><button class="btn" data-act="edit-reagent" data-id="${x.id}">Edit details</button><button class="btn" data-act="copy-reagent" data-id="${x.id}">Add a new lot</button></div>
-    <h3>History</h3><div id="stock-hist" data-code="${esc(x.reagent_code)}" class="muted">Loading…</div>
-    <h3>Mistake?</h3><button class="btn small danger" data-act="delete-reagent" data-id="${x.id}">Delete this record</button>
-    <p class="muted small">Only for entries made by mistake. When a bottle runs out, mark it Finished so the lot number is kept.</p>`, loadHistory(x.reagent_code));
+    <details><summary>History</summary><p class="muted small">Last changed ${esc(fmtTime(x.updated_at))} ${x.updated_by ? 'by ' + esc(x.updated_by) : ''}</p><div id="stock-hist" data-code="${esc(x.reagent_code)}" class="muted">Loading…</div></details>
+    <details style="margin-top:10px"><summary>Entered by mistake?</summary><p class="muted small">Only delete an entry that should never have existed. When something runs out, mark it Finished so the lot number is kept.</p><button class="btn small danger" data-act="delete-reagent" data-id="${x.id}">Delete this record</button></details>`, body => {
+    const vol = $('#calc-vol', body);
+    if (vol) {
+      const fmt = n => n.toLocaleString(undefined, { maximumSignificantDigits: 3 });
+      const calc = () => { const v = parseFloat(vol.value); $('#calc-out', body).innerHTML = v > 0 ? `<ul>${dil.map(d => { const ul = v * 1000 / d.factor; return `<li>${esc(d.use)}, 1:${d.factor}: <b>${fmt(ul)} µL</b> of antibody${ul < 1 ? ' <span class="muted">(hard to pipette accurately, so make a larger volume or dilute in two steps)</span>' : ''}</li>`; }).join('')}</ul><p class="muted small">Top up to ${fmt(v)} mL with ${esc(x.diluent || 'your antibody buffer')}.</p>` : '<p class="muted small">Enter a volume above 0.</p>'; };
+      vol.addEventListener('input', calc); calc();
+    }
+    loadHistory(x.reagent_code)();
+  });
 }
 function openReagentForm(x, title) {
   const isNew = !x.id;
-  const field = k => {
-    const list = { supplier: 1, storage: 1, location: 1, owner: 1, host: 1, clonality: 1, conjugate: 1 }[k];
-    const ph = { location: 'e.g. M20-S1-R1-D2-B3 or RT-C3-S2', storage: 'e.g. -20 °C', dilution: 'e.g. WB 1:1000 in 5% BSA', validated_in: 'e.g. human muscle, C2C12', amount: 'e.g. 100 µL', form: 'e.g. powder, 1 M solution' }[k] || '';
-    return `<label>${REAGENT_LABELS[k]}<input name="${k}" ${DATE_FIELDS.includes(k) ? 'type="date"' : ''} ${list ? `list="rl-${k}"` : ''} placeholder="${esc(ph)}" value="${esc(x[k])}"></label>`;
-  };
+  const LISTS = { supplier: 1, storage: 1, location: 1, owner: 1, host: 1, clonality: 1, conjugate: 1, diluent: 1 };
+  const PH = { location: 'choose a box below, or type a place', storage: 'e.g. -20 °C', wb_dilution: 'e.g. 1:1000', if_dilution: 'e.g. 1:200', dilution: 'e.g. IHC 1:100', diluent: 'e.g. 5% BSA in TBST', band_kda: 'e.g. 32', validated_in: 'e.g. human muscle, C2C12', amount: 'e.g. 100 µL', form: 'e.g. powder, 1 M solution',
+    target: 'protein, or e.g. Rabbit IgG', recipe_ref: 'recipe name, or a link to it', product_url: 'https://…', hazards: 'e.g. toxic: gloves and fume hood', used_in: 'e.g. RIPA buffer', rrid: 'e.g. AB_123456' };
+  const field = k => !hasField(k) ? '' : `<label>${REAGENT_LABELS[k]}<input name="${k}" ${DATE_FIELDS.includes(k) ? 'type="date"' : ''} ${LISTS[k] ? `list="rl-${k}"` : ''} placeholder="${esc(PH[k] || '')}" value="${esc(x[k])}"></label>`;
   const two = (a, b) => `<div class="two">${field(a)}${field(b)}</div>`;
-  const sel = (k, opts) => `<label>${REAGENT_LABELS[k]}<select name="${k}">${valuesOf([x], k).filter(v => !opts.includes(v)).concat(opts).map(o => `<option ${x[k] === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
-  openPanel(title, `<form id="rg-form" class="form"><label>Name<input name="name" required value="${esc(x.name)}"></label>
-    <div class="three"><label>Reagent ID<input name="reagent_code" required value="${esc(x.reagent_code)}"></label>${sel('kind', KINDS)}${sel('status', STOCK)}</div>
-    ${two('location', 'storage')}${two('supplier', 'catalog_no')}${two('lot_no', 'amount')}<div class="three">${DATE_FIELDS.map(field).join('')}</div>
-    <fieldset id="ab-fields" ${x.kind === 'Antibody' ? '' : 'hidden'}><legend>Antibody details</legend><div class="form">${two('target', 'host')}${two('clonality', 'conjugate')}${two('dilution', 'validated_in')}</div></fieldset>
-    ${two('form', 'hazards')}${two('used_in', 'owner')}${field('notes')}
+  const sel = (k, opts) => !hasField(k) ? '' : `<label>${REAGENT_LABELS[k]}<select name="${k}">${valuesOf([x], k).filter(v => !opts.includes(v)).concat(opts).map(o => `<option value="${esc(o)}" ${(x[k] || '') === o ? 'selected' : ''}>${esc(o || 'Not set')}</option>`).join('')}</select></label>`;
+  const boxes = S.boxes.filter(b => b.unit_id).sort((a, b) => a.box_code.localeCompare(b.box_code, undefined, { numeric: true }));
+  openPanel(title, `<form id="rg-form" class="form"><p class="hint" style="margin:0">Only the name is required. Fill in what you know, and anyone can add the rest later.</p>
+    <fieldset><legend>The basics</legend><div class="form"><label>Name<input name="name" required value="${esc(x.name)}"></label>
+      <div class="three"><label>ID (write on container)<input name="reagent_code" required value="${esc(x.reagent_code)}"></label>${sel('kind', KINDS)}${sel('status', STOCK)}</div>
+      ${two('location', 'storage')}${boxes.length ? `<label>Kept in a tracked box?<select id="rg-box"><option value="">Choose a box to fill in the location…</option>${boxes.map(b => `<option value="${esc(boxLoc(b))}">${esc(`${b.box_code} · ${b.label || 'no label'} · ${boxLoc(b)}`)}</option>`).join('')}</select></label>` : ''}
+      ${two('amount', 'expiry_date')}</div></fieldset>
+    <fieldset id="ab-fields" ${x.kind === 'Antibody' ? '' : 'hidden'}><legend>Antibody details</legend><div class="form"><div class="two">${sel('ab_role', ['', 'Primary', 'Secondary'])}${field('target')}</div>${two('host', 'conjugate')}${two('wb_dilution', 'if_dilution')}${two('dilution', 'diluent')}${two('band_kda', 'validated_in')}${two('clonality', 'rrid')}</div></fieldset>
+    <fieldset><legend>Help for the next person</legend><div class="form">${hasField('how_to_use') ? `<label>${REAGENT_LABELS.how_to_use}<textarea class="prose" name="how_to_use" placeholder="What would you tell someone using this for the first time?">${esc(x.how_to_use)}</textarea></label>` : ''}${two('recipe_ref', 'product_url')}${two('hazards', 'owner')}</div></fieldset>
+    <fieldset><legend>For reordering and records</legend><div class="form">${two('supplier', 'catalog_no')}${two('lot_no', 'form')}${two('date_received', 'date_opened')}${two('used_in', 'notes')}</div></fieldset>
     <div class="btn-row"><button class="btn primary" type="submit">${isNew ? 'Add' : 'Save'}</button><button class="btn" type="button" ${isNew ? 'data-act="close-panel"' : `data-act="open-reagent" data-id="${x.id}"`}>Cancel</button></div>
-    ${['supplier', 'location'].map(k => datalist('rl-' + k, valuesOf(S.reagents, k))).join('')}${datalist('rl-storage', valuesOf(S.reagents, 'storage', ['RT', '4 °C', '-20 °C', '-80 °C']))}${datalist('rl-owner', people())}
+    ${['supplier', 'location', 'diluent'].map(k => datalist('rl-' + k, valuesOf(S.reagents, k))).join('')}${datalist('rl-storage', valuesOf(S.reagents, 'storage', ['RT', '4 °C', '-20 °C', '-80 °C']))}${datalist('rl-owner', people())}
     ${datalist('rl-host', valuesOf(S.reagents, 'host', ['Rabbit', 'Mouse', 'Goat', 'Rat', 'Donkey']))}${datalist('rl-clonality', ['Monoclonal', 'Polyclonal'])}${datalist('rl-conjugate', valuesOf(S.reagents, 'conjugate', ['Unconjugated', 'HRP']))}</form>`, body => {
     const form = $('#rg-form', body);
     form.elements.kind.addEventListener('change', e => { $('#ab-fields', body).hidden = e.target.value !== 'Antibody'; });
+    $('#rg-box', body)?.addEventListener('change', e => { if (e.target.value) form.elements.location.value = e.target.value; });
     form.addEventListener('submit', ev => {
       ev.preventDefault();
       guard(async () => {
-        const f = new FormData(form), row = Object.fromEntries(REAGENT_FIELDS.map(k => [k, nullIfEmpty(f.get(k))]));
-        if (!row.name || !row.reagent_code) throw new Error('Name and reagent ID are required.');
+        const f = new FormData(form), row = savable(Object.fromEntries(REAGENT_FIELDS.map(k => [k, nullIfEmpty(f.get(k))])));
+        if (!row.name || !row.reagent_code) throw new Error('Name and ID are required.');
+        if (row.product_url && !/^https?:\/\//i.test(row.product_url)) throw new Error('The product page needs to be a full link starting with https://');
+        if (row.kind !== 'Antibody' && 'ab_role' in row) row.ab_role = null;
         const [saved] = isNew ? await API.insert('reagents', row) : await API.update('reagents', x.id, row);
         await refresh(); render(); openReagent(saved.id); toast(isNew ? `${row.reagent_code} added. Write that ID on the container.` : 'Saved.');
       });
@@ -917,8 +1020,10 @@ const IMPORT_ALIASES = {
   amount: ['amount', 'quantity', 'qty', 'size', 'volume'], form: ['form', 'form concentration', 'concentration'], supplier: ['supplier', 'vendor', 'company', 'manufacturer', 'brand'],
   catalog_no: ['catalogue', 'catalog', 'catalogue number', 'catalog number', 'catalogue no', 'catalog no', 'cat', 'cat no', 'product number'], lot_no: ['lot', 'lot number', 'lot no', 'batch'],
   date_received: ['date received', 'received'], date_opened: ['date opened', 'opened'], expiry_date: ['expiry date', 'expiry', 'expires', 'expiration', 'expiration date'],
-  target: ['target', 'antigen'], host: ['host', 'host species', 'species'], clonality: ['clonality'], conjugate: ['conjugate'], dilution: ['dilution', 'working dilution'], validated_in: ['validated in', 'validated'],
-  hazards: ['hazards', 'hazard', 'hazard flag', 'hazard flags', 'safety'], used_in: ['used in', 'recipes', 'used in recipes'], owner: ['owner'], notes: ['notes', 'note', 'comments', 'comment'] };
+  target: ['target', 'antigen'], host: ['host', 'host species', 'species'], clonality: ['clonality'], conjugate: ['conjugate'], dilution: ['dilution', 'dilutions', 'working dilution', 'other dilutions'], validated_in: ['validated in', 'validated', 'works in', 'works in tested by us'],
+  ab_role: ['primary or secondary', 'role', 'primary secondary'], wb_dilution: ['western blot dilution', 'wb dilution', 'wb'], if_dilution: ['immunofluorescence dilution', 'if dilution', 'if'], diluent: ['dilute in', 'diluent', 'antibody buffer'],
+  band_kda: ['expected band kda', 'expected band', 'band size', 'molecular weight', 'mw', 'mw kda', 'kda'], rrid: ['rrid'], product_url: ['product page or datasheet', 'product page', 'datasheet', 'link', 'url', 'website'], recipe_ref: ['recipe'], how_to_use: ['how to use it', 'how to use', 'instructions', 'handling'],
+  hazards: ['hazards', 'hazards and protection', 'hazard', 'hazard flag', 'hazard flags', 'safety'], used_in: ['used in', 'recipes', 'used in recipes'], owner: ['owner', 'who to ask'], notes: ['notes', 'note', 'comments', 'comment'] };
 const normHead = h => String(h ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 function guessKind(v) {
   const t = String(v || '').toLowerCase(), exact = KINDS.find(k => k.toLowerCase() === t); if (exact) return exact;
@@ -927,7 +1032,7 @@ function guessKind(v) {
 function planImport(sheets) { // sheets: [{ name, rows: [[cell text]] }]
   for (const { name, rows } of sheets) for (let i = 0; i < Math.min(rows.length, 15); i++) {
     const used = new Set();
-    const cols = rows[i].map(h => { const n = normHead(h), k = n && Object.keys(IMPORT_ALIASES).find(f => !used.has(f) && IMPORT_ALIASES[f].includes(n)); if (k) used.add(k); return k || null; });
+    const cols = rows[i].map(h => { const n = normHead(h), k = n && Object.keys(IMPORT_ALIASES).find(f => !used.has(f) && IMPORT_ALIASES[f].includes(n) && hasField(f)); if (k) used.add(k); return k || null; });
     if (!used.has('name') || used.size < 2) continue;
     const key = x => [x.name, x.catalog_no, x.lot_no].map(v => String(v ?? '').trim().toLowerCase()).join('|');
     const seen = new Set(S.reagents.map(key)), codes = new Set(S.reagents.map(x => x.reagent_code)), out = []; let skipped = 0, next = nextReagentNumber();
@@ -962,7 +1067,7 @@ function openImport() {
         out.innerHTML = `<div class="preview"><b>${plan.rows.length}</b> to add from “${esc(plan.sheet)}”${plan.skipped ? ` · ${plan.skipped} skipped (same name, catalogue # and lot already present)` : ''}${plan.unmapped.length ? `<br>Kept in Notes: ${esc(plan.unmapped.join(', '))}` : ''}</div>
           <div class="scroll" style="margin:10px 0"><table class="list"><thead><tr><th>ID</th><th>Name</th><th>Type</th><th>Location</th></tr></thead><tbody>${plan.rows.slice(0, 8).map(x => `<tr><td>${esc(x.reagent_code)}</td><td>${esc(x.name)}</td><td>${esc(x.kind)}</td><td>${esc(x.location)}</td></tr>`).join('')}</tbody></table>${plan.rows.length > 8 ? `<p class="muted small">…and ${plan.rows.length - 8} more</p>` : ''}</div>
           <button class="btn primary" id="imp-go" ${plan.rows.length ? '' : 'disabled'}>Import ${plan.rows.length}</button>`;
-        $('#imp-go', body).addEventListener('click', e => { e.target.disabled = true; guard(async () => { try { await API.insert('reagents', plan.rows); } catch (x) { e.target.disabled = false; throw x; } await refresh(); closePanel(); render(); toast(`Imported ${plan.rows.length} reagents.`); }); });
+        $('#imp-go', body).addEventListener('click', e => { e.target.disabled = true; guard(async () => { try { await API.insert('reagents', plan.rows.map(savable)); } catch (x) { e.target.disabled = false; throw x; } await refresh(); closePanel(); render(); toast(`Imported ${plan.rows.length} reagents.`); }); });
       } catch (e) { out.textContent = ''; throw e; }
     }));
   });
@@ -1067,7 +1172,9 @@ function openAddVials(id) {
 const patchReagent = (el, patch, msg) => guard(async () => { await API.update('reagents', el.dataset.id, patch); await refresh(); render(); openReagent(el.dataset.id); toast(msg); });
 const STOCK_ACTIONS = {
   'open-reagent': el => openReagent(el.dataset.id),
-  'new-reagent': el => openReagentForm({ reagent_code: reagentCode(nextReagentNumber()), kind: el.dataset.kind, status: 'In stock', date_received: today(), owner: S.user?.email }, el.dataset.kind === 'Antibody' ? 'New antibody' : 'New reagent'),
+  'reagent-flag': el => { S.rf = { q: '', kind: '', done: false, flag: el.dataset.flag }; closePanel(); go('#/reagents'); },
+  'reagent-tab': el => { S.rf.kind = el.dataset.kind; render(); },
+  'new-reagent': el => openReagentForm({ ab_role: el.dataset.kind === 'Antibody' ? 'Primary' : '', reagent_code: reagentCode(nextReagentNumber()), kind: el.dataset.kind, status: 'In stock', date_received: today(), owner: S.user?.email }, el.dataset.kind === 'Antibody' ? 'New antibody' : 'New reagent'),
   'edit-reagent': el => { const x = S.reagents.find(y => y.id === el.dataset.id); openReagentForm(x, `Edit ${x.reagent_code}`); },
   'copy-reagent': el => { const x = S.reagents.find(y => y.id === el.dataset.id); openReagentForm({ ...x, id: null, reagent_code: reagentCode(nextReagentNumber()), status: 'In stock', lot_no: '', date_received: today(), date_opened: '', expiry_date: '' }, `New lot of ${x.name}`); },
   'reagent-status': el => patchReagent(el, { status: el.dataset.status }, `Marked ${el.dataset.status}.`),
