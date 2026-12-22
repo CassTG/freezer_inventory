@@ -20,6 +20,8 @@ Samples are de-identified. Use coded participant IDs only. Never put names or ot
 
 The script is safe to run again: it skips anything that already exists.
 
+4. Do the same with `supabase/update-2-reagents-and-cell-bank.sql` (nothing to edit). It adds reagents and antibodies, the cell bank and the cell dewar. **If your tracker is already running, this is the only script you need.**
+
 ### 2. Lock down sign-ups
 
 The app's address and key are public (that is how GitHub Pages works), so make sure strangers can't create accounts:
@@ -64,7 +66,7 @@ In Supabase, go to **Authentication** → **URL Configuration** and set **Site U
 
 ### 7. Check it
 
-- Open the address and sign in. You should see the three units: −80 °C freezer, −20 °C freezer and 4 °C fridge.
+- Open the address and sign in. You should see four units: −80 °C freezer, −20 °C freezer, 4 °C fridge and cell dewar.
 - Open **Settings** and correct each unit's layout (shelves, racks per shelf, rows per rack, boxes per row). The starting numbers are estimates.
 - Open the address in a private/incognito window. You should only get the sign-in page.
 
@@ -80,10 +82,15 @@ In Supabase, go to **Authentication** → **URL Configuration** and set **Site U
 | Use / discard a sample | Click it → **Take out** → Used up / Discarded / Shipped / Missing. The position is freed but the record and history stay. |
 | Move a sample | Click it → **Move** → click an empty position in any box |
 | Move a box | Open the box → **Move box** → click an empty slot in any rack |
+| Add a reagent or antibody | **Reagents** → **+ Add**. Write the reagent ID (R012) on the container. One entry per bottle or lot. |
+| Import a reagent list | **Reagents** → **Import from Excel**. You see a preview before anything is saved. |
+| Flag a reagent | Click it → Running low / Ordered / Finished |
+| Record a freeze-down | **Cell bank** → **+ Add freeze-down**, then choose the box and number of vials |
+| Thaw a vial | **Cell bank** → batch → vial → **Thawed** |
 | See who did what | **Activity** |
-| Back up | **Export** downloads an Excel file (Samples, Boxes, Activity). Save one to the lab SharePoint monthly. |
+| Back up | **Export** downloads an Excel file (Samples, Boxes, Reagents, Cell bank, Activity). Save one to the lab SharePoint monthly. |
 
-Location codes read as unit, shelf, rack, row (D), place, position. For example, `M80-S1-R2-D3-B5-C7` is the −80, shelf 1, rack 2, row 3, box place 5, position C7.
+Location codes read as unit, shelf, rack, row (D), place, position. For example, `M80-S1-R2-D3-B5-C7` is the −80, shelf 1, rack 2, row 3, box place 5, position C7. The dewar has no shelves, so its codes are shorter: `DW-R2-B3-A1` is the dewar, rack 2, box 3, position A1.
 
 ## Good to know
 

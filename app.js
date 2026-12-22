@@ -5,6 +5,10 @@ const CFG = window.TRACKER_CONFIG || {};
 const DEMO = !CFG.supabaseUrl || !CFG.supabaseAnonKey;
 const STATUSES = ['In freezer', 'Used up', 'Discarded', 'Shipped / transferred', 'Missing'];
 const COLORS = { yellow: '--c-yellow', blue: '--c-blue', green: '--c-green', pink: '--c-pink', orange: '--c-orange', white: '--c-white' };
+const KINDS = ['Antibody', 'Chemical', 'Stock / buffer', 'Media / supplement', 'Kit', 'Other'];
+const STOCK = ['In stock', 'Running low', 'Ordered', 'Finished'];
+const MYCO = ['Not tested', 'Negative', 'Positive'];
+const LOW_VIALS = 2; // a batch with this many vials or fewer is flagged "Low"
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const SAMPLE_TYPES = CFG.sampleTypes || [];
 
@@ -29,6 +33,8 @@ function friendly(e) {
     if (/boxes_one_per_slot/.test(m)) return new Error('That slot already has a box in it.');
     if (/sample_code/.test(m)) return new Error('A sample with that ID already exists.');
     if (/box_code/.test(m)) return new Error('A box with that ID already exists.');
+    if (/reagent_code/.test(m)) return new Error('That reagent ID is already used. The list has been refreshed, so try again.');
+    if (/batch_code/.test(m)) return new Error('A cell batch with that ID already exists.');
     if (/units_(name|code)/.test(m)) return new Error('A storage unit with that name or code already exists.');
     return new Error('That would create a duplicate.');
   }
@@ -60,8 +66,15 @@ async function makeSupabase() {
     onRecovery(cb) { sb.auth.onAuthStateChange(ev => { if (ev === 'PASSWORD_RECOVERY') cb(); }); },
     async isMember() { return chk(await sb.rpc('is_lab_member')); },
     async loadAll() {
-      const [units, boxes, samples] = await Promise.all([all('units', 'sort_order'), all('boxes', 'box_code'), all('samples', 'sample_code')]);
-      return { units, boxes, samples };
+      // null = the table isn't there yet (update-2 script not run); the rest of the app keeps working
+      const optional = async (table, order) => {
+        const { error } = await sb.from(table).select('id').limit(1);
+        if (error && ['PGRST205', '42P01'].includes(error.code)) return null;
+        return all(table, order);
+      };
+      const [units, boxes, samples, reagents, batches] = await Promise.all([all('units', 'sort_order'), all('boxes', 'box_code'), all('samples', 'sample_code'),
+        optional('reagents', 'reagent_code'), optional('cell_batches', 'batch_code')]);
+      return { units, boxes, samples, reagents: reagents || [], cell_batches: batches || [], needsUpdate: !reagents || !batches };
     },
     async insert(table, rows) { return chk(await sb.from(table).insert(rows).select()); },
     async update(table, id, patch) { return chk(await sb.from(table).update(patch).eq('id', id).select()); },
@@ -78,7 +91,7 @@ async function makeSupabase() {
 }
 
 function makeDemo() {
-  const KEY = 'sample-tracker-demo-v1';
+  const KEY = 'sample-tracker-demo-v2';
   const user = { email: 'demo.user@ubc.ca' };
   let db = null;
   try { db = JSON.parse(localStorage.getItem(KEY)); } catch { /* storage unavailable */ }
@@ -88,8 +101,7 @@ function makeDemo() {
   const clone = o => JSON.parse(JSON.stringify(o));
   const now = () => new Date().toISOString();
   const err = (code, message) => { const e = new Error(message); e.code = code; return e; };
-  const unitCode = id => db.units.find(u => u.id === id)?.code ?? '?';
-  const boxLoc = b => b.unit_id ? `${unitCode(b.unit_id)}-S${b.shelf}-R${b.rack}-D${b.drawer}-B${b.slot}` : 'not in a freezer';
+  const boxLoc = b => b.unit_id ? locCode(db.units.find(u => u.id === b.unit_id), b) : 'not in a freezer';
   const boxCode = id => db.boxes.find(b => b.id === id)?.box_code ?? '?';
   const log = (action, entity, code, details) => db.log.unshift({ id: Date.now() + Math.random(), at: now(), actor: user.email, action, entity, code, details });
 
@@ -104,6 +116,8 @@ function makeDemo() {
       if (r.unit_id && others.some(x => x.unit_id === r.unit_id && x.shelf === r.shelf && x.rack === r.rack && x.drawer === r.drawer && x.slot === r.slot))
         throw err('23505', 'duplicate key boxes_one_per_slot');
     }
+    if (table === 'reagents' && others.some(x => x.reagent_code === r.reagent_code)) throw err('23505', 'duplicate key reagent_code');
+    if (table === 'cell_batches' && others.some(x => x.batch_code === r.batch_code)) throw err('23505', 'duplicate key batch_code');
     if (table === 'samples') {
       if (others.some(x => x.sample_code === r.sample_code)) throw err('23505', 'duplicate key sample_code');
       if (r.status === 'In freezer' && others.some(x => x.status === 'In freezer' && x.box_id === r.box_id && x.position === r.position))
@@ -111,6 +125,15 @@ function makeDemo() {
     }
   }
   function logChange(table, op, o, n) {
+    if (table === 'reagents' || table === 'cell_batches') {
+      const ent = table === 'reagents' ? 'reagent' : 'cell batch', x = n || o;
+      const code = x.reagent_code || x.batch_code, label = x.name || x.cell_line;
+      if (op !== 'update') return log(`${op === 'insert' ? 'Added' : 'Deleted'} ${ent}`, ent, code, label);
+      const ch = Object.keys(n).filter(k => !['updated_at', 'updated_by'].includes(k) && (o[k] ?? null) !== (n[k] ?? null))
+        .map(k => `${k.replace(/_/g, ' ')}: ${o[k] ?? '(blank)'} → ${n[k] ?? '(blank)'}`);
+      if (ch.length) log(`Edited ${ent}`, ent, code, `${label} · ${ch.join('; ')}`);
+      return;
+    }
     if (table === 'boxes') {
       if (op === 'insert') log('Added box', 'box', n.box_code, boxLoc(n));
       else if (op === 'delete') log('Deleted box', 'box', o.box_code, boxLoc(o));
@@ -137,7 +160,7 @@ function makeDemo() {
     async session() { return user; },
     async signIn() { return user; }, async signOut() { localStorage.removeItem(KEY); location.reload(); },
     async isMember() { return true; },
-    async loadAll() { await delay(); return clone({ units: db.units, boxes: db.boxes, samples: db.samples }); },
+    async loadAll() { await delay(); return clone({ units: db.units, boxes: db.boxes, samples: db.samples, reagents: db.reagents, cell_batches: db.cell_batches, needsUpdate: false }); },
     async insert(table, rows) {
       await delay(); rows = Array.isArray(rows) ? rows : [rows];
       const made = [];
@@ -161,6 +184,7 @@ function makeDemo() {
     async remove(table, id) {
       await delay();
       const o = db[table].find(x => x.id === id); if (!o) return;
+      if (table === 'cell_batches' && db.samples.some(x => x.cell_batch_id === id)) throw friendly(err('23503', 'fk'));
       if (table === 'units' && db.boxes.some(b => b.unit_id === id)) throw friendly(err('23503', 'fk'));
       if (table === 'boxes') {
         if (db.samples.some(s => s.box_id === id && s.status === 'In freezer')) throw new Error('Box still has samples in it.');
@@ -184,6 +208,7 @@ function seedDemo() {
     { id: 'u80', name: '-80 °C freezer', code: 'M80', shelves: 3, racks_per_shelf: 4, drawers_per_rack: 4, boxes_per_drawer: 8, sort_order: 1 },
     { id: 'u20', name: '-20 °C freezer', code: 'M20', shelves: 3, racks_per_shelf: 4, drawers_per_rack: 4, boxes_per_drawer: 8, sort_order: 2 },
     { id: 'u4', name: '4 °C fridge', code: 'F4', shelves: 3, racks_per_shelf: 4, drawers_per_rack: 4, boxes_per_drawer: 8, sort_order: 3 },
+    { id: 'udw', name: 'Cell dewar', code: 'DW', shelves: 1, racks_per_shelf: 4, drawers_per_rack: 10, boxes_per_drawer: 1, sort_order: 10, kind: 'dewar' },
   ];
   const box = (id, code, label, owner, project, color, u, s, r, d, b) => ({ id, box_code: code, label, owner, project, color, rows: 9, cols: 9, unit_id: u, shelf: s, rack: r, drawer: d, slot: b, notes: '' });
   const boxes = [
@@ -191,6 +216,7 @@ function seedDemo() {
     box('b2', 'B002', 'Demo C2C12 lysates', people[1], 'Demo study B', 'blue', 'u80', 1, 1, 1, 2),
     box('b3', 'B003', 'Demo plasma aliquots', people[2], 'Demo study A', 'pink', 'u80', 1, 1, 2, 1),
     box('b4', 'B004', 'Demo antibody aliquots', people[3], 'Lab stocks', 'green', 'u20', 1, 1, 1, 1),
+    box('b5', 'B005', 'Demo C2C12 bank', people[1], 'Cell bank', 'orange', 'udw', 1, 1, 1, 1),
   ];
   const samples = []; let n = 0;
   const add = (code, bid, pos, o) => samples.push({ id: 's' + (++n), sample_code: code, box_id: bid, position: pos, status: 'In freezer', date_stored: '2026-12-01', aliquot: null, volume_ul: null, notes: '', ...o });
@@ -206,21 +232,33 @@ function seedDemo() {
     { project: 'Demo study A', subject_code: `P${String(Math.floor(i / 4) + 1).padStart(2, '0')}`, timepoint: ['Pre', 'Post'][Math.floor(i / 2) % 2], aliquot: i % 2 + 1, sample_type: 'Plasma', volume_ul: 250, stored_by: people[2] });
   for (let i = 0; i < 7; i++) add(`AB-pS6-${i + 1}`, 'b4', 'A' + (i + 1), { project: 'Lab stocks', subject_code: '', timepoint: '', sample_type: 'Antibody / reagent aliquot', volume_ul: 20, stored_by: people[3] });
   samples[2].status = 'Used up';
+  const batch = (id, line, passage, on, myco, tested) => ({ id, batch_code: `${line}-P${passage}-${on.replace(/-/g, '')}`, cell_line: line, passage, frozen_on: on, frozen_by: people[1], cells_per_vial: '1 million', medium: 'Demo freezing medium', source: 'Demo', myco_result: myco, myco_tested_on: tested, notes: '' });
+  const cell_batches = [batch('c1', 'C2C12', 4, '2026-09-14', 'Negative', '2026-09-20'), batch('c2', 'C2C12', 7, '2026-11-02', 'Not tested', null)];
+  for (let i = 0; i < 2; i++) add(`${cell_batches[0].batch_code}-0${i + 1}`, 'b5', 'A' + (i + 1), { sample_type: 'Cell vial', cell_batch_id: 'c1', stored_by: people[1], date_stored: '2026-09-14' });
+  for (let i = 0; i < 6; i++) add(`${cell_batches[1].batch_code}-0${i + 1}`, 'b5', 'B' + (i + 1), { sample_type: 'Cell vial', cell_batch_id: 'c2', stored_by: people[1], date_stored: '2026-11-02' });
+  const reagents = [
+    { id: 'r1', reagent_code: 'R001', name: 'Demo anti-target A', kind: 'Antibody', supplier: 'Demo supplier', catalog_no: 'AB-100', lot_no: '12', storage: '-20 °C', location: 'M20-S1-R1-D1-B1', amount: '100 µL', status: 'In stock', date_opened: '2026-10-05', expiry_date: '2027-10-01', target: 'Target A', host: 'Rabbit', clonality: 'Polyclonal', dilution: 'WB 1:1000', validated_in: 'Demo tissue' },
+    { id: 'r2', reagent_code: 'R002', name: 'Demo protease inhibitor', kind: 'Chemical', form: 'Tablet', supplier: 'Demo supplier', catalog_no: 'PI-20', lot_no: '7', storage: '4 °C', location: 'F4 door', amount: '3 tablets', status: 'Running low', expiry_date: '2027-03-01' },
+    { id: 'r3', reagent_code: 'R003', name: 'Demo wash buffer', kind: 'Stock / buffer', form: '10x solution', storage: 'RT', location: 'RT-C3-S2', amount: '500 mL', status: 'In stock', expiry_date: '2026-11-30' },
+  ];
   const log = [{ id: 1, at: '2026-12-01T18:00:00Z', actor: 'demo.user@ubc.ca', action: 'Added box', entity: 'box', code: 'B001', details: 'M80-S1-R1-D1-B1' }];
-  return { units, boxes, samples, log };
+  return { units, boxes, samples, reagents, cell_batches, log };
 }
 
 // ======================================================================
 // State
 // ======================================================================
 let API;
-const S = { path: location.hash, user: null, units: [], boxes: [], samples: [], moving: null, highlight: null, lastLoad: 0, sideOpen: false };
+const S = { path: location.hash, user: null, units: [], boxes: [], samples: [], reagents: [], cell_batches: [], rf: { q: '', kind: '', done: false }, moving: null, highlight: null, lastLoad: 0, sideOpen: false };
 
 function indexData() {
   S.units.sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.name.localeCompare(b.name));
   S.unitById = new Map(S.units.map(u => [u.id, u]));
   S.boxById = new Map(S.boxes.map(b => [b.id, b]));
   S.sampleById = new Map(S.samples.map(s => [s.id, s]));
+  S.batchById = new Map(S.cell_batches.map(c => [c.id, c]));
+  S.vials = new Map(S.cell_batches.map(c => [c.id, []]));
+  for (const s of S.samples) if (s.cell_batch_id) S.vials.get(s.cell_batch_id)?.push(s);
   S.inBox = new Map();
   for (const s of S.samples) {
     if (s.status !== 'In freezer' || !s.box_id) continue;
@@ -235,7 +273,16 @@ async function refresh() {
   Object.assign(S, d); S.lastLoad = Date.now(); indexData();
 }
 const filled = boxId => S.inBox.get(boxId)?.size ?? 0;
-function boxLoc(b) { if (!b?.unit_id) return 'not in a freezer'; const u = S.unitById.get(b.unit_id); return `${u?.code ?? '?'}-S${b.shelf}-R${b.rack}-D${b.drawer}-B${b.slot}`; }
+const isDewar = u => u?.kind === 'dewar' && u.shelves === 1 && u.boxes_per_drawer === 1; // racks of stacked boxes, no shelves
+function locCode(u, b) { return isDewar(u) ? `${u.code}-R${b.rack}-B${b.drawer}` : `${u?.code ?? '?'}-S${b.shelf}-R${b.rack}-D${b.drawer}-B${b.slot}`; }
+function placeText(u, l) { return `${u.name} › ` + (isDewar(u) ? `rack ${l.rack} › box ${l.drawer}` : `shelf ${l.shelf} › rack ${l.rack} › row ${l.drawer} › place ${l.slot}`); }
+function rackName(u, shelf, rack) { return isDewar(u) ? `Rack ${rack}` : `Shelf ${shelf} · Rack ${rack}`; }
+function boxLoc(b) { return b?.unit_id ? locCode(S.unitById.get(b.unit_id), b) : 'not in a freezer'; }
+const vialsLeft = id => (S.vials.get(id) || []).filter(v => v.status === 'In freezer');
+// Cell vials show their batch's cell line and passage where other samples show subject and timepoint
+const passageText = c => c.passage == null ? '' : 'P' + c.passage;
+const subj = s => S.batchById.get(s.cell_batch_id)?.cell_line ?? s.subject_code ?? '';
+const tpt = s => { const c = S.batchById.get(s.cell_batch_id); return c ? passageText(c) : s.timepoint ?? ''; };
 function sampleLoc(s) { const b = S.boxById.get(s.box_id); if (!b) return '—'; return `${boxLoc(b)}-${s.position ?? '?'}`; }
 function distinct(field, extra = []) {
   const set = new Set(extra.filter(Boolean));
@@ -243,7 +290,7 @@ function distinct(field, extra = []) {
   for (const b of S.boxes) if (b[field]) set.add(b[field]);
   return [...set].sort((a, b) => a.localeCompare(b));
 }
-function people() { const set = new Set(); S.samples.forEach(s => s.stored_by && set.add(s.stored_by)); S.boxes.forEach(b => b.owner && set.add(b.owner)); if (S.user?.email) set.add(S.user.email); return [...set].sort(); }
+function people() { const set = new Set(); S.samples.forEach(s => s.stored_by && set.add(s.stored_by)); S.boxes.forEach(b => b.owner && set.add(b.owner)); S.reagents.forEach(x => x.owner && set.add(x.owner)); S.cell_batches.forEach(c => c.frozen_by && set.add(c.frozen_by)); if (S.user?.email) set.add(S.user.email); return [...set].sort(); }
 function nextBoxCode() {
   let max = 0; for (const b of S.boxes) { const m = /^B(\d+)$/i.exec(b.box_code); if (m) max = Math.max(max, +m[1]); }
   return 'B' + String(max + 1).padStart(3, '0');
@@ -296,8 +343,10 @@ function renderTop() {
     <button class="icon-btn menu-toggle" data-act="toggle-side" aria-label="Menu">☰</button>
     <div class="brand" data-act="go" data-href="#/">Sample tracker <span>· ${esc(CFG.labName || '')}</span></div>
     ${DEMO ? '<span class="demo-tag" title="Not connected to a database: changes stay in this browser">DEMO</span>' : ''}
-    <form id="search-form" role="search"><input type="search" id="q" placeholder="Search sample ID, subject, box, project…" value="${esc(route()[0] === 'search' ? route()[1] || '' : '')}"></form>
+    <form id="search-form" role="search"><input type="search" id="q" placeholder="Search samples, boxes, reagents, cells…" value="${esc(route()[0] === 'search' ? route()[1] || '' : '')}"></form>
     <span class="spacer"></span>
+    <button class="btn small" data-act="go" data-href="#/reagents">Reagents</button>
+    <button class="btn small" data-act="go" data-href="#/cells">Cell bank</button>
     <button class="btn small" data-act="go" data-href="#/activity">Activity</button>
     <button class="btn small" data-act="export">Export</button>
     <button class="btn small" data-act="go" data-href="#/settings">Settings</button>
@@ -308,15 +357,16 @@ function renderTop() {
 function renderSide() {
   const [v, a1, a2, a3] = route();
   let h = '<a class="side-link" data-act="go" data-href="#/">⌂ Overview</a>';
+  h += `<a class="side-link" data-act="go" data-href="#/reagents">Reagents &amp; antibodies</a><a class="side-link" data-act="go" data-href="#/cells" style="margin-bottom:10px">Cell bank</a>`;
   for (const u of S.units) {
     const nb = S.boxes.filter(b => b.unit_id === u.id).length;
     h += `<div class="side-unit"><div class="u ${v === 'unit' && a1 === u.id ? 'active' : ''}" data-act="go" data-href="#/unit/${u.id}"><span>${esc(u.name)}</span><span class="muted small">${nb}</span></div>`;
     for (let s = 1; s <= u.shelves; s++) {
-      h += `<div class="side-shelf"><span class="lbl">S${s}</span>`;
+      h += `<div class="side-shelf"><span class="lbl">${isDewar(u) ? '' : 'S' + s}</span>`;
       for (let r = 1; r <= u.racks_per_shelf; r++) {
         const n = S.boxes.filter(b => b.unit_id === u.id && b.shelf === s && b.rack === r).length;
         const act = v === 'rack' && a1 === u.id && +a2 === s && +a3 === r;
-        h += `<button class="chip-rack ${n ? 'has' : ''} ${act ? 'active' : ''}" data-act="go" data-href="#/rack/${u.id}/${s}/${r}" title="Shelf ${s}, rack ${r}: ${n} boxes">R${r}${n ? ' · ' + n : ''}</button>`;
+        h += `<button class="chip-rack ${n ? 'has' : ''} ${act ? 'active' : ''}" data-act="go" data-href="#/rack/${u.id}/${s}/${r}" title="${rackName(u, s, r)}: ${n} boxes">R${r}${n ? ' · ' + n : ''}</button>`;
       }
       h += '</div>';
     }
@@ -353,6 +403,9 @@ function render() {
     else if (v === 'box') main.innerHTML = viewBox(a[0]);
     else if (v === 'search') main.innerHTML = viewSearch(a[0] || '');
     else if (v === 'loose') main.innerHTML = viewLoose();
+    else if (v === 'reagents') { main.innerHTML = viewReagents(); bindReagents(); }
+    else if (v === 'cells') main.innerHTML = viewCells();
+    else if (v === 'batch') main.innerHTML = viewBatch(a[0]);
     else if (v === 'activity') { main.innerHTML = '<div class="loading">Loading activity…</div>'; viewActivity(); }
     else if (v === 'settings') { main.innerHTML = viewSettings(); loadMembers(); }
     else { main.innerHTML = viewHome(); loadRecent(); }
@@ -376,10 +429,10 @@ function viewHome() {
     h += `<div class="card" data-act="go" data-href="#/unit/${u.id}">
       <div class="muted small">${esc(u.code)}</div><div style="font-weight:600;font-size:16px">${esc(u.name)}</div>
       <div class="big">${ns.toLocaleString()} <span class="muted small" style="font-weight:400">samples</span></div>
-      <div class="muted small">${boxes.length} of ${cap} box slots used · ${u.shelves} shelves × ${u.racks_per_shelf} racks</div>
+      <div class="muted small">${boxes.length} of ${cap} box slots used · ${isDewar(u) ? `${u.racks_per_shelf} racks × ${u.drawers_per_rack} boxes` : `${u.shelves} shelves × ${u.racks_per_shelf} racks`}</div>
       <div class="bar"><div style="width:${cap ? Math.min(100, boxes.length / cap * 100) : 0}%"></div></div></div>`;
   }
-  h += '</div>';
+  h += '</div>' + viewAlerts();
   h += `<div class="section"><div class="sec-title">Recent activity <a class="hint" data-act="go" data-href="#/activity" style="cursor:pointer">see all →</a></div><div id="recent" class="muted">Loading…</div></div>`;
   h += `<div class="section"><div class="sec-title">How to use</div><div class="muted" style="line-height:1.6">
     Pick a freezer on the left → a rack → a box. Click an empty <b>+</b> slot in a rack to add a box, or an empty position in a box to add samples (you can add a run of samples at once).
@@ -398,18 +451,18 @@ function viewUnit(id) {
   const boxes = S.boxes.filter(b => b.unit_id === u.id);
   const ns = boxes.reduce((t, b) => t + filled(b.id), 0);
   let h = `<div class="crumbs"><a data-act="go" data-href="#/">Overview</a> › ${esc(u.name)}</div><h1>${esc(u.name)}</h1>
-    <div class="chips"><span class="chip">${esc(u.code)}</span><span class="chip">${u.shelves} shelves × ${u.racks_per_shelf} racks</span>
-    <span class="chip">racks: ${u.drawers_per_rack} rows × ${u.boxes_per_drawer} boxes</span><span class="chip">${boxes.length} boxes · ${ns} samples</span></div>
+    <div class="chips"><span class="chip">${esc(u.code)}</span>${isDewar(u) ? `<span class="chip">${u.racks_per_shelf} racks × ${u.drawers_per_rack} boxes</span>` : `<span class="chip">${u.shelves} shelves × ${u.racks_per_shelf} racks</span>
+    <span class="chip">racks: ${u.drawers_per_rack} rows × ${u.boxes_per_drawer} boxes</span>`}<span class="chip">${boxes.length} boxes · ${ns} samples</span></div>
     <div class="section" style="margin-top:14px"><div class="sec-title">Racks <span class="hint">click a rack to open it</span></div>
     <div class="grid" style="grid-template-columns: 44px repeat(${u.racks_per_shelf}, minmax(110px,1fr))"><div></div>`;
   for (let r = 1; r <= u.racks_per_shelf; r++) h += `<div class="hdr">Rack ${r}</div>`;
   const cap = u.drawers_per_rack * u.boxes_per_drawer;
   for (let s = 1; s <= u.shelves; s++) {
-    h += `<div class="rowhdr">S${s}</div>`;
+    h += `<div class="rowhdr">${isDewar(u) ? '' : 'S' + s}</div>`;
     for (let r = 1; r <= u.racks_per_shelf; r++) {
       const bx = boxes.filter(b => b.shelf === s && b.rack === r);
       const n = bx.reduce((t, b) => t + filled(b.id), 0);
-      h += `<div class="tile" data-act="go" data-href="#/rack/${u.id}/${s}/${r}"><div class="t">Shelf ${s} · Rack ${r}</div>
+      h += `<div class="tile" data-act="go" data-href="#/rack/${u.id}/${s}/${r}"><div class="t">${rackName(u, s, r)}</div>
         <div class="muted small">${bx.length}/${cap} boxes · ${n} samples</div><div class="bar"><div style="width:${bx.length / cap * 100}%"></div></div></div>`;
     }
   }
@@ -425,19 +478,19 @@ function viewRack(uid, shelf, rack) {
   const prev = rack > 1 ? [shelf, rack - 1] : shelf > 1 ? [shelf - 1, u.racks_per_shelf] : null;
   const next = rack < u.racks_per_shelf ? [shelf, rack + 1] : shelf < u.shelves ? [shelf + 1, 1] : null;
   const movingBox = S.moving?.type === 'box';
-  let h = `<div class="crumbs"><a data-act="go" data-href="#/">Overview</a> › <a data-act="go" data-href="#/unit/${uid}">${esc(u.name)}</a> › Shelf ${shelf} › Rack ${rack}</div>
-    <h1>Shelf ${shelf} · Rack ${rack}</h1>
-    <div class="chips"><span class="chip">${esc(u.name)} › shelf ${shelf}</span><span class="chip">${u.drawers_per_rack} rows × ${u.boxes_per_drawer} boxes</span>
-      <span class="chip">${inRack.length} boxes · ${ns} samples</span><span class="chip" style="font-family:monospace">${esc(u.code)}-S${shelf}-R${rack}</span></div>
+  let h = `<div class="crumbs"><a data-act="go" data-href="#/">Overview</a> › <a data-act="go" data-href="#/unit/${uid}">${esc(u.name)}</a> › ${rackName(u, shelf, rack)}</div>
+    <h1>${rackName(u, shelf, rack)}</h1>
+    <div class="chips"><span class="chip">${esc(u.name)}${isDewar(u) ? '' : ` › shelf ${shelf}`}</span><span class="chip">${isDewar(u) ? `${u.drawers_per_rack} boxes` : `${u.drawers_per_rack} rows × ${u.boxes_per_drawer} boxes`}</span>
+      <span class="chip">${inRack.length} boxes · ${ns} samples</span><span class="chip" style="font-family:monospace">${esc(u.code)}${isDewar(u) ? '' : `-S${shelf}`}-R${rack}</span></div>
     <div class="btn-row">
       <button class="btn small" ${prev ? `data-act="go" data-href="#/rack/${uid}/${prev[0]}/${prev[1]}"` : 'disabled'}>← Previous rack</button>
       <button class="btn small" ${next ? `data-act="go" data-href="#/rack/${uid}/${next[0]}/${next[1]}"` : 'disabled'}>Next rack →</button>
     </div>
     <div class="section"><div class="sec-title">Boxes in this rack <span class="hint">${movingBox ? 'click an empty slot to put the box there' : 'click a box to open it · click + to add a new box'}</span></div>
-    <div class="grid rackgrid" style="--n:${u.boxes_per_drawer}"><div></div>`;
-  for (let b = 1; b <= u.boxes_per_drawer; b++) h += `<div class="hdr">Place ${b}${b === 1 ? '<br><span style="font-weight:400">front</span>' : ''}</div>`;
+    <div class="grid rackgrid ${isDewar(u) ? 'stack' : ''}" style="--n:${u.boxes_per_drawer}">${isDewar(u) ? '' : '<div></div>'}`;
+  if (!isDewar(u)) for (let b = 1; b <= u.boxes_per_drawer; b++) h += `<div class="hdr">Place ${b}${b === 1 ? '<br><span style="font-weight:400">front</span>' : ''}</div>`;
   for (let d = 1; d <= u.drawers_per_rack; d++) {
-    h += `<div class="rowhdr">Row ${d}</div>`;
+    h += `<div class="rowhdr">${isDewar(u) ? 'Box' : 'Row'} ${d}</div>`;
     for (let s = 1; s <= u.boxes_per_drawer; s++) {
       const bx = S.slot.get(slotKey(uid, shelf, rack, d, s));
       if (bx) {
@@ -448,7 +501,7 @@ function viewRack(uid, shelf, rack) {
       } else {
         h += movingBox
           ? `<button class="slot target" data-act="place-box" data-unit="${uid}" data-shelf="${shelf}" data-rack="${rack}" data-drawer="${d}" data-slot="${s}">Put here</button>`
-          : `<button class="slot" data-act="new-box" data-unit="${uid}" data-shelf="${shelf}" data-rack="${rack}" data-drawer="${d}" data-slot="${s}" aria-label="Add box at row ${d} place ${s}">+</button>`;
+          : `<button class="slot" data-act="new-box" data-unit="${uid}" data-shelf="${shelf}" data-rack="${rack}" data-drawer="${d}" data-slot="${s}" aria-label="Add box at ${isDewar(u) ? `position ${d}` : `row ${d} place ${s}`}">+</button>`;
       }
     }
   }
@@ -462,11 +515,11 @@ function viewBox(id) {
   const occ = S.inBox.get(b.id) || new Map();
   const movingS = S.moving?.type === 'sample';
   let crumbs = `<a data-act="go" data-href="#/">Overview</a> › `;
-  crumbs += u ? `<a data-act="go" data-href="#/unit/${u.id}">${esc(u.name)}</a> › <a data-act="go" data-href="#/rack/${u.id}/${b.shelf}/${b.rack}">Shelf ${b.shelf} · Rack ${b.rack}</a> › ` : `<a data-act="go" data-href="#/loose">Not in a freezer</a> › `;
+  crumbs += u ? `<a data-act="go" data-href="#/unit/${u.id}">${esc(u.name)}</a> › <a data-act="go" data-href="#/rack/${u.id}/${b.shelf}/${b.rack}">${rackName(u, b.shelf, b.rack)}</a> › ` : `<a data-act="go" data-href="#/loose">Not in a freezer</a> › `;
   let h = `<div class="crumbs">${crumbs}${esc(b.box_code)}</div>
     <h1><span style="display:inline-block;width:14px;height:14px;border-radius:4px;background:${boxColor(b)};margin-right:8px"></span>${esc(b.box_code)} <span class="muted" style="font-weight:400;font-size:16px">${esc(b.label || '')}</span></h1>
     <div class="chips"><span class="chip" style="font-family:monospace">${esc(boxLoc(b))}</span>
-      ${u ? `<span class="chip">${esc(u.name)} › S${b.shelf} › R${b.rack} › row ${b.drawer} › place ${b.slot}</span>` : ''}
+      ${u ? `<span class="chip">${esc(placeText(u, b))}</span>` : ''}
       <span class="chip">${occ.size}/${b.rows * b.cols} used</span>
       ${b.owner ? `<span class="chip">Owner: ${esc(b.owner)}</span>` : ''}${b.project ? `<span class="chip">${esc(b.project)}</span>` : ''}</div>
     ${b.notes ? `<p class="muted">${esc(b.notes)}</p>` : ''}
@@ -486,7 +539,7 @@ function viewBox(id) {
       const pos = LETTERS[r] + c, s = occ.get(pos);
       if (s) {
         const isMoving = movingS && S.moving.id === s.id;
-        const sub = [s.subject_code, s.timepoint].filter(Boolean).join(' · ') || s.sample_type || '';
+        const sub = [subj(s), tpt(s)].filter(Boolean).join(' · ') || s.sample_type || '';
         h += `<button class="cell full ${S.highlight === s.id ? 'hl' : ''} ${isMoving ? 'moving' : ''}" data-act="cell" data-box="${b.id}" data-pos="${pos}" data-sid="${s.id}"
           title="${esc(pos + ': ' + s.sample_code + (sub ? ' — ' + sub : '') + (s.sample_type ? ' — ' + s.sample_type : ''))}"><span class="sc">${esc(s.sample_code)}</span><span class="st">…${esc(s.sample_code.slice(-4))}</span><span class="sd">${esc(sub)}</span></button>`;
       } else {
@@ -505,7 +558,7 @@ function sampleTable(rows, max = 500) {
   if (!rows.length) return '<div class="muted">None.</div>';
   let h = `<div class="scroll"><table class="list"><thead><tr><th>Sample ID</th><th>Status</th><th>Location</th><th>Subject</th><th>Timepoint</th><th>Type</th><th>Project</th><th>Stored</th></tr></thead><tbody>`;
   for (const s of rows.slice(0, max)) h += `<tr class="click" data-act="open-sample" data-id="${s.id}"><td><b>${esc(s.sample_code)}</b></td><td>${statusPill(s.status)}</td>
-    <td style="font-family:monospace">${esc(sampleLoc(s))}</td><td>${esc(s.subject_code)}</td><td>${esc(s.timepoint)}</td><td>${esc(s.sample_type)}</td><td>${esc(s.project)}</td><td>${esc(s.date_stored)}</td></tr>`;
+    <td style="font-family:monospace">${esc(sampleLoc(s))}</td><td>${esc(subj(s))}</td><td>${esc(tpt(s))}</td><td>${esc(s.sample_type)}</td><td>${esc(s.project)}</td><td>${esc(s.date_stored)}</td></tr>`;
   h += '</tbody></table></div>';
   if (rows.length > max) h += `<p class="muted small">Showing the first ${max} of ${rows.length}. Narrow your search.</p>`;
   return h;
@@ -516,9 +569,12 @@ function viewSearch(q) {
   const words = t.split(/\s+/);
   const hit = (...fields) => { const hay = fields.map(f => String(f ?? '').toLowerCase()).join(' '); return words.every(w => hay.includes(w)); };
   const boxes = S.boxes.filter(b => hit(b.box_code, b.label, b.owner, b.project, b.notes, boxLoc(b)));
-  const samples = S.samples.filter(s => hit(s.sample_code, s.subject_code, s.timepoint, s.sample_type, s.project, s.notes, s.stored_by, s.status, S.boxById.get(s.box_id)?.box_code, sampleLoc(s)));
+  const samples = S.samples.filter(s => hit(s.sample_code, subj(s), tpt(s), s.sample_type, s.project, s.notes, s.stored_by, s.status, S.boxById.get(s.box_id)?.box_code, sampleLoc(s)));
   samples.sort((a, b) => (a.status === 'In freezer' ? 0 : 1) - (b.status === 'In freezer' ? 0 : 1) || a.sample_code.localeCompare(b.sample_code, undefined, { numeric: true }));
-  let h = `<h1>Search: “${esc(q)}”</h1><p class="muted">${samples.length} samples · ${boxes.length} boxes</p>`;
+  const reagents = S.reagents.filter(x => hit(...REAGENT_FIELDS.map(k => x[k]))), batches = S.cell_batches.filter(c => hit(c.batch_code, c.cell_line, passageText(c), c.frozen_by, c.source, c.notes));
+  let h = `<h1>Search: “${esc(q)}”</h1><p class="muted">${samples.length} samples · ${boxes.length} boxes · ${reagents.length} reagents · ${batches.length} cell batches</p>`;
+  if (reagents.length) h += `<div class="section"><div class="sec-title">Reagents &amp; antibodies</div>${reagentTable(reagents)}</div>`;
+  if (batches.length) h += `<div class="section"><div class="sec-title">Cell bank</div>${batchTable(batches)}</div>`;
   if (boxes.length) {
     h += `<div class="section"><div class="sec-title">Boxes</div><div class="scroll"><table class="list"><thead><tr><th>Box</th><th>Label</th><th>Location</th><th>Used</th><th>Owner</th></tr></thead><tbody>`;
     for (const b of boxes) h += `<tr class="click" data-act="open-box" data-id="${b.id}"><td><b>${esc(b.box_code)}</b></td><td>${esc(b.label)}</td><td style="font-family:monospace">${esc(boxLoc(b))}</td><td>${filled(b.id)}/${b.rows * b.cols}</td><td>${esc(b.owner)}</td></tr>`;
@@ -586,7 +642,7 @@ function boxForm(b, loc) {
   b = b || { box_code: nextBoxCode(), color: 'blue', rows: 9, cols: 9, owner: S.user?.email || '' };
   const size = `${b.rows}x${b.cols}`;
   const sizes = ['9x9', '10x10', '8x12'];
-  const where = isNew ? (() => { const u = S.unitById.get(loc.unit); return `${u.name} › shelf ${loc.shelf} › rack ${loc.rack} › row ${loc.drawer} › place ${loc.slot}`; })() : boxLoc(b);
+  const where = isNew ? (() => { const u = S.unitById.get(loc.unit); return `${placeText(u, loc)}`; })() : boxLoc(b);
   return `<form id="box-form" class="form">
     <div class="note">Location: <b>${esc(where)}</b></div>
     <div class="two"><label>Box ID (write it on the box)<input name="box_code" required value="${esc(b.box_code)}"></label>
@@ -697,20 +753,21 @@ function openAddSamples(boxId, startPos) {
 function openSample(id) {
   const s = S.sampleById.get(id); if (!s) return;
   const b = S.boxById.get(s.box_id);
-  const inF = s.status === 'In freezer';
+  const inF = s.status === 'In freezer', cb = S.batchById.get(s.cell_batch_id);
   openPanel(s.sample_code, `
     <div class="loc">${esc(sampleLoc(s))}</div>
     <dl class="kv"><dt>Status</dt><dd>${statusPill(s.status)}</dd>
       <dt>Box</dt><dd>${b ? `<a href="#/box/${b.id}" data-act="go-box" data-id="${b.id}" data-sid="${s.id}">${esc(b.box_code)}</a> ${esc(b.label || '')}` : '—'}</dd>
-      <dt>Position</dt><dd>${esc(s.position)}</dd><dt>Project</dt><dd>${esc(s.project)}</dd><dt>Participant / subject</dt><dd>${esc(s.subject_code)}</dd>
-      <dt>Timepoint</dt><dd>${esc(s.timepoint)}</dd><dt>Sample type</dt><dd>${esc(s.sample_type)}</dd><dt>Aliquot #</dt><dd>${esc(s.aliquot)}</dd>
+      <dt>Position</dt><dd>${esc(s.position)}</dd>${cb ? `<dt>Cell batch</dt><dd><a href="#/batch/${cb.id}" data-act="go" data-href="#/batch/${cb.id}">${esc(cb.batch_code)}</a></dd><dt>Cell line</dt><dd>${esc(cb.cell_line)} ${esc(passageText(cb))}</dd><dt>Mycoplasma</dt><dd>${mycoPill(cb)}</dd>`
+      : `<dt>Project</dt><dd>${esc(s.project)}</dd><dt>Participant / subject</dt><dd>${esc(s.subject_code)}</dd>
+      <dt>Timepoint</dt><dd>${esc(s.timepoint)}</dd>`}<dt>Sample type</dt><dd>${esc(s.sample_type)}</dd><dt>Aliquot #</dt><dd>${esc(s.aliquot)}</dd>
       <dt>Volume (µL)</dt><dd>${esc(s.volume_ul)}</dd><dt>Date stored</dt><dd>${esc(s.date_stored)}</dd><dt>Stored by</dt><dd>${esc(s.stored_by)}</dd>
       <dt>Notes</dt><dd>${esc(s.notes)}</dd><dt>Last changed</dt><dd>${esc(fmtTime(s.updated_at))} ${s.updated_by ? 'by ' + esc(s.updated_by) : ''}</dd></dl>
     <div class="btn-row">
       <button class="btn" data-act="edit-sample" data-id="${s.id}">Edit details</button>
       ${inF ? `<button class="btn" data-act="move-sample" data-id="${s.id}">⇄ Move</button>` : `<button class="btn" data-act="return-sample" data-id="${s.id}">Put back in freezer</button>`}
     </div>
-    ${inF ? `<h3>Take out</h3><div class="btn-row">${STATUSES.slice(1).map(st => `<button class="btn small" data-act="set-status" data-id="${s.id}" data-status="${esc(st)}">${esc(st)}</button>`).join('')}</div>` : ''}
+    ${inF ? `<h3>Take out</h3><div class="btn-row">${STATUSES.slice(1).map(st => `<button class="btn small" data-act="set-status" data-id="${s.id}" data-status="${esc(st)}">${cb && st === 'Used up' ? 'Thawed' : esc(st)}</button>`).join('')}</div>` : ''}
     <h3>History</h3><div id="sample-hist" class="muted">Loading…</div>
     <h3>Mistake?</h3><button class="btn small danger" data-act="delete-sample" data-id="${s.id}">Delete this record</button>
     <p class="muted small">Only for entries made by mistake. For real samples, use “Take out” so the history is kept.</p>`,
@@ -745,6 +802,295 @@ function openEditSample(id) {
 }
 
 // ======================================================================
+// Reagents & antibodies
+// ======================================================================
+const REAGENT_LABELS = { reagent_code: 'Reagent ID', name: 'Name', kind: 'Type', status: 'Status', location: 'Location', storage: 'Storage temperature', amount: 'Amount', form: 'Form / concentration',
+  supplier: 'Supplier', catalog_no: 'Catalogue #', lot_no: 'Lot #', date_received: 'Date received', date_opened: 'Date opened', expiry_date: 'Expiry date',
+  target: 'Target', host: 'Host species', clonality: 'Clonality', conjugate: 'Conjugate', dilution: 'Working dilution', validated_in: 'Validated in',
+  hazards: 'Hazards', used_in: 'Used in', owner: 'Owner', notes: 'Notes' };
+const REAGENT_FIELDS = Object.keys(REAGENT_LABELS);
+const AB_FIELDS = ['target', 'host', 'clonality', 'conjugate', 'dilution', 'validated_in'];
+const DATE_FIELDS = ['date_received', 'date_opened', 'expiry_date'];
+const UPDATE_NOTE = `<div class="demo-note"><b>One setup step left.</b> The database needs updating before this page works. In Supabase, open SQL Editor, paste in <b>supabase/update-2-reagents-and-cell-bank.sql</b> from the GitHub repository and click Run. Then reload this page.</div>`;
+
+const daysTo = d => d ? Math.round((new Date(d + 'T00:00') - new Date(today() + 'T00:00')) / 864e5) : null;
+const active = x => x.status !== 'Finished';
+const isExpired = x => active(x) && x.expiry_date && daysTo(x.expiry_date) < 0;
+const isExpiring = x => active(x) && x.expiry_date && daysTo(x.expiry_date) >= 0 && daysTo(x.expiry_date) <= 60;
+function stockPill(x) { return `<span class="status ${{ 'In stock': 'in', 'Running low': 'warn' }[x.status] || ''}">${esc(x.status)}</span>`; }
+function expiryCell(x) { return esc(x.expiry_date) + (isExpired(x) ? ' <span class="status bad">Expired</span>' : isExpiring(x) ? ' <span class="status warn">Soon</span>' : ''); }
+function mycoPill(c) { return `<span class="status ${{ Negative: 'in', Positive: 'bad' }[c.myco_result] || 'warn'}">${esc(c.myco_result)}</span>${c.myco_tested_on ? ' ' + esc(c.myco_tested_on) : ''}`; }
+function nextReagentNumber() { return S.reagents.reduce((m, x) => Math.max(m, +(/^R(\d+)$/i.exec(x.reagent_code)?.[1] || 0)), 0) + 1; }
+const reagentCode = n => 'R' + String(n).padStart(3, '0');
+const valuesOf = (rows, k, extra = []) => [...new Set([...extra, ...rows.map(x => x[k])].filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b)));
+
+function viewAlerts() {
+  const low = S.reagents.filter(x => x.status === 'Running low').length, exp = S.reagents.filter(isExpired).length, soon = S.reagents.filter(isExpiring).length;
+  const cells = S.cell_batches.filter(c => { const n = vialsLeft(c.id).length; return n > 0 && n <= LOW_VIALS; }).length;
+  const items = [[low, 'reagents running low', 'reagents'], [exp, 'reagents expired', 'reagents'], [soon, 'reagents expiring within 60 days', 'reagents'], [cells, `cell batches with ${LOW_VIALS} vials or fewer`, 'cells']].filter(i => i[0]);
+  if (!items.length) return '';
+  return `<div class="section"><div class="sec-title">Needs attention</div><div class="chips">${items.map(([n, t, to]) => `<button class="btn small" data-act="go" data-href="#/${to}"><b>${n}</b> ${t}</button>`).join('')}</div></div>`;
+}
+
+function reagentTable(rows) {
+  if (!rows.length) return '<div class="muted">None to show.</div>';
+  let h = `<div class="scroll"><table class="list"><thead><tr><th>ID</th><th>Name</th><th>Type</th><th>Status</th><th>Location</th><th>Supplier · cat. #</th><th>Lot</th><th>Expiry</th></tr></thead><tbody>`;
+  for (const x of rows) h += `<tr class="click" data-act="open-reagent" data-id="${x.id}"><td>${esc(x.reagent_code)}</td><td><b>${esc(x.name)}</b>${x.dilution ? `<div class="muted small">${esc(x.dilution)}</div>` : ''}</td><td>${esc(x.kind)}</td><td>${stockPill(x)}</td>
+    <td>${esc(x.location)}</td><td>${esc([x.supplier, x.catalog_no].filter(Boolean).join(' · '))}</td><td>${esc(x.lot_no)}</td><td>${expiryCell(x)}</td></tr>`;
+  return h + '</tbody></table></div>';
+}
+function filteredReagents() {
+  const f = S.rf, words = f.q.toLowerCase().split(/\s+/).filter(Boolean);
+  return S.reagents.filter(x => (f.done || active(x)) && (!f.kind || x.kind === f.kind) && words.every(w => REAGENT_FIELDS.some(k => String(x[k] ?? '').toLowerCase().includes(w))))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.reagent_code.localeCompare(b.reagent_code));
+}
+function viewReagents() {
+  if (S.needsUpdate) return '<h1>Reagents &amp; antibodies</h1>' + UPDATE_NOTE;
+  return `<h1>Reagents &amp; antibodies</h1><p class="muted">One entry per bottle or lot. Write the reagent ID (e.g. R012) on the container.</p>
+    <div class="btn-row"><button class="btn primary" data-act="new-reagent" data-kind="Chemical">+ Add reagent</button><button class="btn" data-act="new-reagent" data-kind="Antibody">+ Add antibody</button><button class="btn" data-act="import-reagents">Import from Excel…</button></div>
+    <div class="section"><div class="filters"><input type="text" id="rf-q" placeholder="Filter by name, target, supplier, lot, location…" aria-label="Filter reagents" value="${esc(S.rf.q)}">
+      <select id="rf-kind" aria-label="Type"><option value="">All types</option>${valuesOf(S.reagents, 'kind', KINDS).map(k => `<option ${S.rf.kind === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select>
+      <label><input type="checkbox" id="rf-done" ${S.rf.done ? 'checked' : ''}> Show finished</label></div>
+      <div id="rf-table"></div></div>`;
+}
+function bindReagents() {
+  if (!$('#rf-table')) return;
+  const draw = () => { const rows = filteredReagents(); $('#rf-table').innerHTML = `<p class="muted small">${rows.length} shown</p>` + reagentTable(rows); };
+  $('#rf-q').addEventListener('input', e => { S.rf.q = e.target.value; draw(); });
+  $('#rf-kind').addEventListener('change', e => { S.rf.kind = e.target.value; draw(); });
+  $('#rf-done').addEventListener('change', e => { S.rf.done = e.target.checked; draw(); });
+  draw();
+}
+function loadHistory(code) {
+  return async () => {
+    let html; try { const rows = await API.activity({ code, limit: 50 }); html = rows.length ? activityTable(rows) : 'No history yet.'; } catch (e) { html = esc(e.message); }
+    const el = $('#stock-hist'); if (el && el.dataset.code === code) el.innerHTML = html;
+  };
+}
+function openReagent(id) {
+  const x = S.reagents.find(y => y.id === id); if (!x) return;
+  const show = REAGENT_FIELDS.filter(k => !['reagent_code', 'name', 'status', 'location'].includes(k) && (x[k] ?? '') !== '');
+  openPanel(`${x.reagent_code} · ${x.name}`, `<div class="loc">${esc(x.location || 'No location entered')}</div>
+    <dl class="kv"><dt>Status</dt><dd>${stockPill(x)}</dd>${show.map(k => `<dt>${REAGENT_LABELS[k]}</dt><dd>${k === 'expiry_date' ? expiryCell(x) : esc(x[k])}</dd>`).join('')}
+      <dt>Last changed</dt><dd>${esc(fmtTime(x.updated_at))} ${x.updated_by ? 'by ' + esc(x.updated_by) : ''}</dd></dl>
+    <h3>Mark as</h3><div class="btn-row">${STOCK.filter(st => st !== x.status).map(st => `<button class="btn small" data-act="reagent-status" data-id="${x.id}" data-status="${st}">${st}</button>`).join('')}${x.date_opened ? '' : `<button class="btn small" data-act="reagent-opened" data-id="${x.id}">Opened today</button>`}</div>
+    <div class="btn-row"><button class="btn" data-act="edit-reagent" data-id="${x.id}">Edit details</button><button class="btn" data-act="copy-reagent" data-id="${x.id}">Add a new lot</button></div>
+    <h3>History</h3><div id="stock-hist" data-code="${esc(x.reagent_code)}" class="muted">Loading…</div>
+    <h3>Mistake?</h3><button class="btn small danger" data-act="delete-reagent" data-id="${x.id}">Delete this record</button>
+    <p class="muted small">Only for entries made by mistake. When a bottle runs out, mark it Finished so the lot number is kept.</p>`, loadHistory(x.reagent_code));
+}
+function openReagentForm(x, title) {
+  const isNew = !x.id;
+  const field = k => {
+    const list = { supplier: 1, storage: 1, location: 1, owner: 1, host: 1, clonality: 1, conjugate: 1 }[k];
+    const ph = { location: 'e.g. M20-S1-R1-D2-B3 or RT-C3-S2', storage: 'e.g. -20 °C', dilution: 'e.g. WB 1:1000 in 5% BSA', validated_in: 'e.g. human muscle, C2C12', amount: 'e.g. 100 µL', form: 'e.g. powder, 1 M solution' }[k] || '';
+    return `<label>${REAGENT_LABELS[k]}<input name="${k}" ${DATE_FIELDS.includes(k) ? 'type="date"' : ''} ${list ? `list="rl-${k}"` : ''} placeholder="${esc(ph)}" value="${esc(x[k])}"></label>`;
+  };
+  const two = (a, b) => `<div class="two">${field(a)}${field(b)}</div>`;
+  const sel = (k, opts) => `<label>${REAGENT_LABELS[k]}<select name="${k}">${valuesOf([x], k).filter(v => !opts.includes(v)).concat(opts).map(o => `<option ${x[k] === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
+  openPanel(title, `<form id="rg-form" class="form"><label>Name<input name="name" required value="${esc(x.name)}"></label>
+    <div class="three"><label>Reagent ID<input name="reagent_code" required value="${esc(x.reagent_code)}"></label>${sel('kind', KINDS)}${sel('status', STOCK)}</div>
+    ${two('location', 'storage')}${two('supplier', 'catalog_no')}${two('lot_no', 'amount')}<div class="three">${DATE_FIELDS.map(field).join('')}</div>
+    <fieldset id="ab-fields" ${x.kind === 'Antibody' ? '' : 'hidden'}><legend>Antibody details</legend><div class="form">${two('target', 'host')}${two('clonality', 'conjugate')}${two('dilution', 'validated_in')}</div></fieldset>
+    ${two('form', 'hazards')}${two('used_in', 'owner')}${field('notes')}
+    <div class="btn-row"><button class="btn primary" type="submit">${isNew ? 'Add' : 'Save'}</button><button class="btn" type="button" ${isNew ? 'data-act="close-panel"' : `data-act="open-reagent" data-id="${x.id}"`}>Cancel</button></div>
+    ${['supplier', 'location'].map(k => datalist('rl-' + k, valuesOf(S.reagents, k))).join('')}${datalist('rl-storage', valuesOf(S.reagents, 'storage', ['RT', '4 °C', '-20 °C', '-80 °C']))}${datalist('rl-owner', people())}
+    ${datalist('rl-host', valuesOf(S.reagents, 'host', ['Rabbit', 'Mouse', 'Goat', 'Rat', 'Donkey']))}${datalist('rl-clonality', ['Monoclonal', 'Polyclonal'])}${datalist('rl-conjugate', valuesOf(S.reagents, 'conjugate', ['Unconjugated', 'HRP']))}</form>`, body => {
+    const form = $('#rg-form', body);
+    form.elements.kind.addEventListener('change', e => { $('#ab-fields', body).hidden = e.target.value !== 'Antibody'; });
+    form.addEventListener('submit', ev => {
+      ev.preventDefault();
+      guard(async () => {
+        const f = new FormData(form), row = Object.fromEntries(REAGENT_FIELDS.map(k => [k, nullIfEmpty(f.get(k))]));
+        if (!row.name || !row.reagent_code) throw new Error('Name and reagent ID are required.');
+        const [saved] = isNew ? await API.insert('reagents', row) : await API.update('reagents', x.id, row);
+        await refresh(); render(); openReagent(saved.id); toast(isNew ? `${row.reagent_code} added. Write that ID on the container.` : 'Saved.');
+      });
+    });
+  });
+}
+
+// ---------- Import from a spreadsheet ----------
+const IMPORT_ALIASES = {
+  reagent_code: ['reagent id', 'id'], name: ['item', 'name', 'reagent', 'reagent name', 'antibody', 'product', 'description'], kind: ['type', 'category', 'kind'], status: ['status', 'stock status'],
+  location: ['location', 'location code', 'storage location'], storage: ['storage temp', 'storage temperature', 'storage', 'storage condition', 'temperature', 'temp'],
+  amount: ['amount', 'quantity', 'qty', 'size', 'volume'], form: ['form', 'form concentration', 'concentration'], supplier: ['supplier', 'vendor', 'company', 'manufacturer', 'brand'],
+  catalog_no: ['catalogue', 'catalog', 'catalogue number', 'catalog number', 'catalogue no', 'catalog no', 'cat', 'cat no', 'product number'], lot_no: ['lot', 'lot number', 'lot no', 'batch'],
+  date_received: ['date received', 'received'], date_opened: ['date opened', 'opened'], expiry_date: ['expiry date', 'expiry', 'expires', 'expiration', 'expiration date'],
+  target: ['target', 'antigen'], host: ['host', 'host species', 'species'], clonality: ['clonality'], conjugate: ['conjugate'], dilution: ['dilution', 'working dilution'], validated_in: ['validated in', 'validated'],
+  hazards: ['hazards', 'hazard', 'hazard flag', 'hazard flags', 'safety'], used_in: ['used in', 'recipes', 'used in recipes'], owner: ['owner'], notes: ['notes', 'note', 'comments', 'comment'] };
+const normHead = h => String(h ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+function guessKind(v) {
+  const t = String(v || '').toLowerCase(), exact = KINDS.find(k => k.toLowerCase() === t); if (exact) return exact;
+  return /antibod/.test(t) ? 'Antibody' : /stock|buffer|prepared|solution/.test(t) ? 'Stock / buffer' : /media|medium|supplement|serum/.test(t) ? 'Media / supplement' : /kit/.test(t) ? 'Kit' : /chemical|purchased|powder|reagent/.test(t) || !t ? 'Chemical' : 'Other';
+}
+function planImport(sheets) { // sheets: [{ name, rows: [[cell text]] }]
+  for (const { name, rows } of sheets) for (let i = 0; i < Math.min(rows.length, 15); i++) {
+    const used = new Set();
+    const cols = rows[i].map(h => { const n = normHead(h), k = n && Object.keys(IMPORT_ALIASES).find(f => !used.has(f) && IMPORT_ALIASES[f].includes(n)); if (k) used.add(k); return k || null; });
+    if (!used.has('name') || used.size < 2) continue;
+    const key = x => [x.name, x.catalog_no, x.lot_no].map(v => String(v ?? '').trim().toLowerCase()).join('|');
+    const seen = new Set(S.reagents.map(key)), codes = new Set(S.reagents.map(x => x.reagent_code)), out = []; let skipped = 0, next = nextReagentNumber();
+    for (const r of rows.slice(i + 1)) {
+      const x = Object.fromEntries(REAGENT_FIELDS.map(k => [k, null])), extra = [];
+      r.forEach((v, c) => { v = nullIfEmpty(v); if (v === null) return; if (cols[c]) x[cols[c]] = v; else if (rows[i][c]) extra.push(`${rows[i][c]}: ${v}`); });
+      if (!x.name) continue;
+      if (seen.has(key(x))) { skipped++; continue; } seen.add(key(x));
+      for (const k of DATE_FIELDS) if (x[k]) { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(x[k]); if (m && !isNaN(new Date(m[0] + 'T00:00Z')) && new Date(m[0] + 'T00:00Z').toISOString().startsWith(m[0])) x[k] = m[0]; else { extra.push(`${REAGENT_LABELS[k]}: ${x[k]}`); x[k] = null; } }
+      const kind = guessKind(x.kind); if (kind === 'Other' && x.kind && x.kind.toLowerCase() !== 'other') extra.push('Type: ' + x.kind); x.kind = kind;
+      const st = STOCK.find(q => q.toLowerCase() === String(x.status || '').toLowerCase()); if (x.status && !st) extra.push('Status: ' + x.status); x.status = st || 'In stock';
+      if (x.reagent_code && codes.has(x.reagent_code)) { extra.push('ID in file: ' + x.reagent_code); x.reagent_code = null; }
+      if (!x.reagent_code) { while (codes.has(reagentCode(next))) next++; x.reagent_code = reagentCode(next); } codes.add(x.reagent_code);
+      x.notes = [x.notes, ...extra].filter(Boolean).join(' · ') || null;
+      out.push(x);
+    }
+    return { sheet: name, rows: out, skipped, unmapped: rows[i].filter((h, c) => h && !cols[c]) };
+  }
+  return null;
+}
+function openImport() {
+  openPanel('Import reagents from Excel', `<div class="form"><div class="note">Choose an Excel or CSV file with a header row. It needs a column called <b>Item</b>, <b>Name</b> or <b>Reagent</b>. Other columns are matched by their headings, such as Supplier, Catalogue number, Lot, Location, Storage temp, Type and Expiry. Nothing is saved until you click Import.</div>
+    <label>File<input type="file" id="imp-file" accept=".xlsx,.xls,.csv"></label><div id="imp-out"></div></div>`, body => {
+    $('#imp-file', body).addEventListener('change', ev => guard(async () => {
+      const file = ev.target.files[0]; if (!file) return;
+      const out = $('#imp-out', body); out.textContent = 'Reading…';
+      try {
+        if (!window.XLSX) await loadScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js');
+        const wb = XLSX.read(await file.arrayBuffer(), { cellDates: true, dateNF: 'yyyy-mm-dd' });
+        const plan = planImport(wb.SheetNames.map(n => ({ name: n, rows: XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: false, defval: '', dateNF: 'yyyy-mm-dd' }) })));
+        if (!plan) throw new Error('No header row found. The file needs a column called Item, Name or Reagent, plus at least one other matching column.');
+        out.innerHTML = `<div class="preview"><b>${plan.rows.length}</b> to add from “${esc(plan.sheet)}”${plan.skipped ? ` · ${plan.skipped} skipped (same name, catalogue # and lot already present)` : ''}${plan.unmapped.length ? `<br>Kept in Notes: ${esc(plan.unmapped.join(', '))}` : ''}</div>
+          <div class="scroll" style="margin:10px 0"><table class="list"><thead><tr><th>ID</th><th>Name</th><th>Type</th><th>Location</th></tr></thead><tbody>${plan.rows.slice(0, 8).map(x => `<tr><td>${esc(x.reagent_code)}</td><td>${esc(x.name)}</td><td>${esc(x.kind)}</td><td>${esc(x.location)}</td></tr>`).join('')}</tbody></table>${plan.rows.length > 8 ? `<p class="muted small">…and ${plan.rows.length - 8} more</p>` : ''}</div>
+          <button class="btn primary" id="imp-go" ${plan.rows.length ? '' : 'disabled'}>Import ${plan.rows.length}</button>`;
+        $('#imp-go', body).addEventListener('click', e => { e.target.disabled = true; guard(async () => { try { await API.insert('reagents', plan.rows); } catch (x) { e.target.disabled = false; throw x; } await refresh(); closePanel(); render(); toast(`Imported ${plan.rows.length} reagents.`); }); });
+      } catch (e) { out.textContent = ''; throw e; }
+    }));
+  });
+}
+
+// ======================================================================
+// Cell bank: a batch is one freeze-down; its vials are ordinary samples in boxes
+// ======================================================================
+function batchTable(rows) {
+  if (!rows.length) return '<div class="muted">None to show.</div>';
+  let h = `<div class="scroll"><table class="list"><thead><tr><th>Cell line</th><th>Passage</th><th>Vials left</th><th>Batch ID</th><th>Frozen</th><th>By</th><th>Mycoplasma</th><th>Where</th></tr></thead><tbody>`;
+  for (const c of rows) {
+    const left = vialsLeft(c.id), where = [...new Set(left.map(v => boxLoc(S.boxById.get(v.box_id))))];
+    h += `<tr class="click" data-act="go" data-href="#/batch/${c.id}"><td><b>${esc(c.cell_line)}</b></td><td>${esc(passageText(c))}</td><td>${left.length} ${left.length && left.length <= LOW_VIALS ? '<span class="status warn">Low</span>' : ''}</td><td>${esc(c.batch_code)}</td><td>${esc(c.frozen_on)}</td><td>${esc(c.frozen_by)}</td><td>${mycoPill(c)}</td><td style="font-family:monospace">${esc(where.join(', '))}</td></tr>`;
+  }
+  return h + '</tbody></table></div>';
+}
+function viewCells() {
+  if (S.needsUpdate) return '<h1>Cell bank</h1>' + UPDATE_NOTE;
+  const sorted = [...S.cell_batches].sort((a, b) => a.cell_line.localeCompare(b.cell_line) || (a.passage ?? 999) - (b.passage ?? 999) || String(a.frozen_on).localeCompare(String(b.frozen_on)));
+  const empty = sorted.filter(c => !vialsLeft(c.id).length), stocked = sorted.filter(c => vialsLeft(c.id).length);
+  return `<h1>Cell bank</h1><p class="muted">One entry per freeze-down, lowest passage first. Click a batch to see or thaw its vials.</p>
+    <div class="btn-row"><button class="btn primary" data-act="new-batch">+ Add freeze-down</button></div>
+    <div class="section">${stocked.length ? batchTable(stocked) : '<div class="muted">No vials stored yet. Add a freeze-down, then place its vials in a box.</div>'}</div>
+    ${empty.length ? `<div class="section"><div class="sec-title">No vials left, or not placed in a box yet</div>${batchTable(empty)}</div>` : ''}`;
+}
+function viewBatch(id) {
+  const c = S.batchById.get(id); if (!c) return '<div class="section">Cell batch not found.</div>';
+  const num = (a, b) => a.sample_code.localeCompare(b.sample_code, undefined, { numeric: true });
+  const all = S.vials.get(id) || [], left = vialsLeft(id).sort(num), gone = all.filter(v => v.status !== 'In freezer').sort(num);
+  const kv = [['Cell line', c.cell_line], ['Passage', passageText(c)], ['Frozen', [c.frozen_on, c.frozen_by].filter(Boolean).join(' by ')], ['Cells per vial', c.cells_per_vial], ['Freezing medium', c.medium], ['Source', c.source], ['Notes', c.notes]].filter(x => x[1]);
+  return `<div class="crumbs"><a data-act="go" data-href="#/cells">Cell bank</a> › ${esc(c.batch_code)}</div><h1>${esc(c.batch_code)}</h1>
+    <div class="chips"><span class="chip"><b>${left.length}</b> of ${all.length} vials left</span></div>
+    <div class="btn-row"><button class="btn primary" data-act="add-vials" data-id="${c.id}">+ Add vials</button><button class="btn" data-act="edit-batch" data-id="${c.id}">Edit details</button><button class="btn" data-act="batch-history" data-id="${c.id}">History</button><button class="btn danger" data-act="delete-batch" data-id="${c.id}">Delete</button></div>
+    <div class="section"><dl class="kv" style="margin:0">${kv.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}<dt>Mycoplasma</dt><dd>${mycoPill(c)}</dd></dl></div>
+    <div class="section"><div class="sec-title">Vials in storage <span class="hint">click a vial to find it, move it or mark it thawed</span></div>${sampleTable(left)}</div>
+    ${gone.length ? `<div class="section"><div class="sec-title">Thawed or removed</div>${sampleTable(gone)}</div>` : ''}`;
+}
+function openBatchForm(c) {
+  const isNew = !c; c = c || { frozen_on: today(), frozen_by: S.user?.email || '', myco_result: 'Not tested' };
+  const inp = (k, label, attr = '') => `<label>${label}<input name="${k}" ${attr} value="${esc(c[k])}"></label>`;
+  openPanel(isNew ? 'New freeze-down' : `Edit ${c.batch_code}`, `<form id="cb-form" class="form">
+    <div class="two">${inp('cell_line', 'Cell line', 'required list="cl-lines" placeholder="e.g. C2C12"')}${inp('passage', 'Passage number', 'type="number" min="0" step="1"')}</div>
+    <div class="two">${inp('frozen_on', 'Date frozen', 'type="date"')}${inp('frozen_by', 'Frozen by', 'list="cl-people"')}</div>
+    ${inp('batch_code', 'Batch ID (goes on every vial)', 'required')}
+    <div class="two">${inp('cells_per_vial', 'Cells per vial', 'placeholder="e.g. 1 million"')}${inp('medium', 'Freezing medium', 'list="cl-medium"')}</div>
+    ${inp('source', 'Source', 'placeholder="supplier, or lab it came from"')}
+    <div class="two"><label>Mycoplasma result<select name="myco_result">${MYCO.map(m => `<option ${c.myco_result === m ? 'selected' : ''}>${m}</option>`).join('')}</select></label>${inp('myco_tested_on', 'Test date', 'type="date"')}</div>
+    ${inp('notes', 'Notes')}
+    <div class="btn-row"><button class="btn primary" type="submit">${isNew ? 'Save and add vials' : 'Save'}</button><button class="btn" type="button" data-act="close-panel">Cancel</button></div>
+    ${datalist('cl-lines', valuesOf(S.cell_batches, 'cell_line'))}${datalist('cl-medium', valuesOf(S.cell_batches, 'medium'))}${datalist('cl-people', people())}</form>`, body => {
+    const e = $('#cb-form', body).elements; let typed = !isNew;
+    const suggest = () => { if (!typed) e.batch_code.value = e.cell_line.value.trim() ? [e.cell_line.value.trim().replace(/\s+/g, '-'), e.passage.value && 'P' + e.passage.value, e.frozen_on.value.replace(/-/g, '')].filter(Boolean).join('-') : ''; };
+    ['cell_line', 'passage', 'frozen_on'].forEach(k => e[k].addEventListener('input', suggest));
+    e.batch_code.addEventListener('input', () => { typed = true; });
+    $('#cb-form', body).addEventListener('submit', ev => {
+      ev.preventDefault();
+      guard(async () => {
+        const f = new FormData(ev.target), row = {};
+        for (const k of ['cell_line', 'batch_code', 'frozen_on', 'frozen_by', 'cells_per_vial', 'medium', 'source', 'myco_result', 'myco_tested_on', 'notes']) row[k] = nullIfEmpty(f.get(k));
+        row.passage = numOrNull(f.get('passage'));
+        if (!row.cell_line || !row.batch_code) throw new Error('Cell line and batch ID are required.');
+        const [saved] = isNew ? await API.insert('cell_batches', row) : await API.update('cell_batches', c.id, row);
+        await refresh(); closePanel(); go('#/batch/' + saved.id); if (isNew) openAddVials(saved.id); else toast('Saved.');
+      });
+    });
+  });
+}
+function openAddVials(id) {
+  const c = S.batchById.get(id); if (!c) return;
+  const free = b => positions(b).filter(p => !S.inBox.get(b.id)?.has(p));
+  const boxes = S.boxes.filter(b => b.unit_id && free(b).length).sort((a, b) => isDewar(S.unitById.get(b.unit_id)) - isDewar(S.unitById.get(a.unit_id)) || a.box_code.localeCompare(b.box_code));
+  const dewar = S.units.find(isDewar);
+  const nodewar = !boxes.some(b => isDewar(S.unitById.get(b.unit_id)));
+  const hint = nodewar && dewar ? `<div class="preview">There's no box with space in the ${esc(dewar.name)} yet. <a href="#/rack/${dewar.id}/1/1" data-act="go" data-href="#/rack/${dewar.id}/1/1">Open rack 1</a>, click + to add a box, then come back to this batch and click “Add vials”.</div>` : '';
+  if (!boxes.length) return openPanel(`Add vials · ${c.batch_code}`, hint || '<p>Add a box to a storage unit first, then come back to this batch.</p>');
+  openPanel(`Add vials · ${c.batch_code}`, `<form id="av-form" class="form">${hint}
+    <label>Box<select name="box">${boxes.map(b => `<option value="${b.id}">${esc(`${b.box_code} · ${boxLoc(b)} · ${b.label || 'no label'} (${free(b).length} free)`)}</option>`).join('')}</select></label>
+    <div class="two"><label>How many vials<input name="count" type="number" min="1" value="5" required></label><label>First position<select name="start"></select></label></div>
+    <div class="preview" id="av-prev"></div><div class="btn-row"><button class="btn primary" type="submit">Add vials</button><button class="btn" type="button" data-act="close-panel">Cancel</button></div></form>`, body => {
+    const form = $('#av-form', body), e = form.elements;
+    const plan = () => {
+      const b = S.boxById.get(e.box.value), fr = free(b), pos = fr.slice(Math.max(0, fr.indexOf(e.start.value))), n = parseInt(e.count.value, 10) || 0;
+      const last = (S.vials.get(id) || []).reduce((m, v) => Math.max(m, v.sample_code.startsWith(c.batch_code + '-') ? +(/-(\d+)$/.exec(v.sample_code)?.[1] || 0) : 0), 0);
+      const ids = Array.from({ length: Math.min(Math.max(n, 0), 200) }, (_, i) => `${c.batch_code}-${String(last + i + 1).padStart(2, '0')}`);
+      return { b, ids, pos, err: n < 1 ? 'Enter how many vials.' : n > pos.length ? `Only ${pos.length} empty positions from ${pos[0]} onward.` : '' };
+    };
+    const show = () => { const p = plan(), el = $('#av-prev', body); el.className = 'preview' + (p.err ? ' err' : ''); el.textContent = p.err || `${p.ids[0]}${p.ids.length > 1 ? ' … ' + p.ids.at(-1).slice(c.batch_code.length + 1) : ''} → ${p.b.box_code} ${p.pos[0]}${p.ids.length > 1 ? ' … ' + p.pos[p.ids.length - 1] : ''}`; };
+    const fill = () => { e.start.innerHTML = free(S.boxById.get(e.box.value)).map(p => `<option>${p}</option>`).join(''); show(); };
+    e.box.addEventListener('change', fill); e.start.addEventListener('change', show); e.count.addEventListener('input', show); fill();
+    form.addEventListener('submit', ev => {
+      ev.preventDefault();
+      guard(async () => {
+        const p = plan(); if (p.err) throw new Error(p.err);
+        await API.insert('samples', p.ids.map((code, i) => ({ sample_code: code, box_id: p.b.id, position: p.pos[i], status: 'In freezer', sample_type: 'Cell vial', cell_batch_id: id, date_stored: c.frozen_on || today(), stored_by: c.frozen_by || S.user?.email || null })));
+        await refresh(); closePanel(); render(); toast(`Added ${p.ids.length} vial${p.ids.length > 1 ? 's' : ''} to ${p.b.box_code}.`);
+      });
+    });
+  });
+}
+
+const patchReagent = (el, patch, msg) => guard(async () => { await API.update('reagents', el.dataset.id, patch); await refresh(); render(); openReagent(el.dataset.id); toast(msg); });
+const STOCK_ACTIONS = {
+  'open-reagent': el => openReagent(el.dataset.id),
+  'new-reagent': el => openReagentForm({ reagent_code: reagentCode(nextReagentNumber()), kind: el.dataset.kind, status: 'In stock', date_received: today(), owner: S.user?.email }, el.dataset.kind === 'Antibody' ? 'New antibody' : 'New reagent'),
+  'edit-reagent': el => { const x = S.reagents.find(y => y.id === el.dataset.id); openReagentForm(x, `Edit ${x.reagent_code}`); },
+  'copy-reagent': el => { const x = S.reagents.find(y => y.id === el.dataset.id); openReagentForm({ ...x, id: null, reagent_code: reagentCode(nextReagentNumber()), status: 'In stock', lot_no: '', date_received: today(), date_opened: '', expiry_date: '' }, `New lot of ${x.name}`); },
+  'reagent-status': el => patchReagent(el, { status: el.dataset.status }, `Marked ${el.dataset.status}.`),
+  'reagent-opened': el => patchReagent(el, { date_opened: today() }, 'Opening date saved.'),
+  'delete-reagent': el => guard(async () => {
+    const x = S.reagents.find(y => y.id === el.dataset.id);
+    if (!await ask(`Permanently delete ${x.reagent_code} (${x.name})? Use this only for entries made by mistake.`)) return;
+    await API.remove('reagents', x.id); await refresh(); closePanel(); render(); toast('Record deleted.');
+  }),
+  'import-reagents': () => openImport(),
+  'new-batch': () => openBatchForm(null),
+  'edit-batch': el => openBatchForm(S.batchById.get(el.dataset.id)),
+  'add-vials': el => openAddVials(el.dataset.id),
+  'batch-history': el => { const c = S.batchById.get(el.dataset.id); openPanel(`${c.batch_code} · history`, `<div id="stock-hist" data-code="${esc(c.batch_code)}" class="muted">Loading…</div>`, loadHistory(c.batch_code)); },
+  'delete-batch': el => guard(async () => {
+    const c = S.batchById.get(el.dataset.id);
+    if ((S.vials.get(c.id) || []).length) throw new Error('This batch has vial records, so it is kept for the history. Mark the vials as thawed or discarded instead.');
+    if (!await ask(`Delete ${c.batch_code}? Use this only for entries made by mistake.`)) return;
+    await API.remove('cell_batches', c.id); await refresh(); go('#/cells'); toast('Deleted.');
+  }),
+};
+
+// ======================================================================
 // Actions
 // ======================================================================
 const ACTIONS = {
@@ -767,7 +1113,7 @@ const ACTIONS = {
   'place-box': el => guard(async () => {
     const b = S.boxById.get(S.moving.id); const d = el.dataset;
     const u = S.unitById.get(d.unit);
-    if (!await ask(`Move box ${b.box_code} to ${u.name}, shelf ${d.shelf}, rack ${d.rack}, row ${d.drawer}, place ${d.slot}?`)) return;
+    if (!await ask(`Move box ${b.box_code} to ${placeText(u, d)}?`)) return;
     await API.update('boxes', b.id, { unit_id: d.unit, shelf: +d.shelf, rack: +d.rack, drawer: +d.drawer, slot: +d.slot });
     S.moving = null; await refresh(); render(); toast(`Box ${b.box_code} moved.`);
   }),
@@ -800,6 +1146,8 @@ const ACTIONS = {
   'open-code': el => {
     const code = el.dataset.code;
     if (el.dataset.entity === 'box') { const b = S.boxes.find(x => x.box_code === code); if (b) go('#/box/' + b.id); else toast('That box no longer exists.', true); }
+    else if (el.dataset.entity === 'reagent') { const x = S.reagents.find(y => y.reagent_code === code); if (x) openReagent(x.id); else toast('That reagent record no longer exists.', true); }
+    else if (el.dataset.entity === 'cell batch') { const c = S.cell_batches.find(y => y.batch_code === code); if (c) { closePanel(); go('#/batch/' + c.id); } else toast('That cell batch no longer exists.', true); }
     else { const s = S.samples.find(x => x.sample_code === code); if (s) openSample(s.id); else toast('That sample record no longer exists (it may have been renamed or deleted).', true); }
   },
   'edit-sample': el => openEditSample(el.dataset.id),
@@ -814,7 +1162,9 @@ const ACTIONS = {
   }),
   'set-status': el => guard(async () => {
     const s = S.sampleById.get(el.dataset.id), st = el.dataset.status;
-    if (!await ask(`Mark ${s.sample_code} as “${st}”? Its position will be freed.`)) return;
+    const c = S.batchById.get(s.cell_batch_id), left = c ? vialsLeft(c.id).length : 0;
+    const warn = c && left <= 1 ? `This is the LAST vial of ${c.batch_code}. ` : '';
+    if (!await ask(`${warn}Mark ${s.sample_code} as “${c && st === 'Used up' ? 'Thawed (used up)' : st}”? Its position will be freed.`)) return;
     await API.update('samples', s.id, { status: st }); await refresh(); closePanel(); render(); toast(`${s.sample_code}: ${st}`);
   }),
   'delete-sample': el => guard(async () => {
@@ -822,6 +1172,7 @@ const ACTIONS = {
     if (!await ask(`Permanently delete the record for ${s.sample_code}? Use this only for entries made by mistake.`)) return;
     await API.remove('samples', s.id); await refresh(); closePanel(); render(); toast('Record deleted.');
   }),
+  ...STOCK_ACTIONS,
   'cancel-move': () => { S.moving = null; render(); },
   'export': () => guard(exportXlsx),
   'sign-out': () => guard(async () => { await API.signOut(); location.hash = ''; location.reload(); }),
@@ -873,10 +1224,13 @@ function loadScript(src) { return new Promise((res, rej) => { const s = document
 async function exportXlsx() {
   toast('Preparing export…');
   const samples = S.samples.map(s => ({ 'Sample ID': s.sample_code, Status: s.status, Location: sampleLoc(s), Box: S.boxById.get(s.box_id)?.box_code ?? '', Position: s.position ?? '',
-    Project: s.project ?? '', 'Participant / subject': s.subject_code ?? '', 'Timepoint / condition': s.timepoint ?? '', 'Sample type': s.sample_type ?? '', 'Aliquot #': s.aliquot ?? '',
+    Project: s.project ?? '', 'Participant / subject': subj(s), 'Timepoint / condition': tpt(s), 'Cell batch': S.batchById.get(s.cell_batch_id)?.batch_code ?? '', 'Sample type': s.sample_type ?? '', 'Aliquot #': s.aliquot ?? '',
     'Volume (µL)': s.volume_ul ?? '', 'Date stored': s.date_stored ?? '', 'Stored by': s.stored_by ?? '', Notes: s.notes ?? '', 'Last changed': s.updated_at ?? '', 'Changed by': s.updated_by ?? '' }));
   const boxes = S.boxes.map(b => ({ 'Box ID': b.box_code, Label: b.label ?? '', Location: boxLoc(b), 'Storage unit': S.unitById.get(b.unit_id)?.name ?? '', Shelf: b.shelf ?? '', Rack: b.rack ?? '',
     Row: b.drawer ?? '', Place: b.slot ?? '', Size: `${b.rows}x${b.cols}`, 'Samples in box': filled(b.id), Owner: b.owner ?? '', Project: b.project ?? '', Notes: b.notes ?? '' }));
+  const reagents = S.reagents.map(x => Object.fromEntries(REAGENT_FIELDS.map(k => [REAGENT_LABELS[k], x[k] ?? ''])));
+  const cells = S.cell_batches.map(c => ({ 'Batch ID': c.batch_code, 'Cell line': c.cell_line, Passage: c.passage ?? '', 'Vials left': vialsLeft(c.id).length, 'Frozen on': c.frozen_on ?? '', 'Frozen by': c.frozen_by ?? '',
+    'Cells per vial': c.cells_per_vial ?? '', 'Freezing medium': c.medium ?? '', Source: c.source ?? '', Mycoplasma: c.myco_result, 'Mycoplasma test date': c.myco_tested_on ?? '', Notes: c.notes ?? '' }));
   const log = (await API.activity({ limit: 20000 })).map(r => ({ When: r.at, Who: r.actor, Action: r.action, Item: r.code, Details: r.details }));
   const name = `sample-tracker-${today()}`;
   try {
@@ -884,6 +1238,8 @@ async function exportXlsx() {
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(samples), 'Samples');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(boxes), 'Boxes');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(reagents), 'Reagents');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(cells), 'Cell bank');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(log), 'Activity');
     XLSX.writeFile(wb, name + '.xlsx');
   } catch (e) {

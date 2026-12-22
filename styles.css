@@ -190,3 +190,11 @@ dl.kv dd { margin: 0; word-break: break-word; }
 .ask-wrap { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 30; display: flex; align-items: center; justify-content: center; padding: 16px; }
 .ask { background: var(--panel); border: 1px solid var(--line2); border-radius: 14px; padding: 18px 20px 6px; max-width: 420px; box-shadow: 0 12px 40px rgba(0,0,0,.35); }
 .ask p { margin: 0 0 6px; line-height: 1.5; }
+.rackgrid.stack { max-width: 460px; }
+.rackgrid.stack .slot, .rackgrid.stack .boxtile { min-height: 52px; }
+.rackgrid.stack .rowhdr { font-size: 12px; white-space: nowrap; }
+.status.warn { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 25%, transparent); }
+.status.bad { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 25%, transparent); }
+.filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+.filters input[type=text], .filters select { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line2); background: var(--panel2); color: var(--text); }
+.filters input[type=text] { flex: 1 1 220px; }
