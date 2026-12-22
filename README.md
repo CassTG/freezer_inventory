@@ -83,7 +83,7 @@ In Supabase, go to **Authentication** → **URL Configuration** and set **Site U
 | Use / discard a sample | Click it → **Take out** → Used up / Discarded / Shipped / Missing. The position is freed but the record and history stay. |
 | Move a sample | Click it → **Move** → click an empty position in any box |
 | Move a box | Open the box → **Move box** → click an empty slot in any rack |
-| Add a reagent or antibody | **Reagents** → **+ Add**. Write the reagent ID (R012) on the container. One entry per bottle or lot. |
+| Add a reagent or antibody | **Reagents** → **+ Add**. Write its ID on the container (R012, or AB012 for an antibody). One entry per bottle or lot. |
 | Import a reagent list | **Reagents** → **Import from Excel**. You see a preview before anything is saved. |
 | Use a reagent | Click it for where it is, how to use it, which lot to use first and matching secondaries. Antibodies have a dilution calculator. |
 | Fill in gaps | **Reagents** → **Missing info** lists entries without a location, storage temperature or antibody details |
