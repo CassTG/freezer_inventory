@@ -490,7 +490,7 @@ function viewRack(uid, shelf, rack) {
     <div class="grid rackgrid ${isDewar(u) ? 'stack' : ''}" style="--n:${u.boxes_per_drawer}">${isDewar(u) ? '' : '<div></div>'}`;
   if (!isDewar(u)) for (let b = 1; b <= u.boxes_per_drawer; b++) h += `<div class="hdr">Place ${b}${b === 1 ? '<br><span style="font-weight:400">front</span>' : ''}</div>`;
   for (let d = 1; d <= u.drawers_per_rack; d++) {
-    h += `<div class="rowhdr">${isDewar(u) ? 'Box' : 'Row'} ${d}</div>`;
+    h += `<div class="rowhdr">${isDewar(u) ? 'Box' : 'Row'} ${d}${isDewar(u) && d === 1 ? '<br>(top)' : ''}</div>`;
     for (let s = 1; s <= u.boxes_per_drawer; s++) {
       const bx = S.slot.get(slotKey(uid, shelf, rack, d, s));
       if (bx) {

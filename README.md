@@ -90,7 +90,7 @@ In Supabase, go to **Authentication** → **URL Configuration** and set **Site U
 | See who did what | **Activity** |
 | Back up | **Export** downloads an Excel file (Samples, Boxes, Reagents, Cell bank, Activity). Save one to the lab SharePoint monthly. |
 
-Location codes read as unit, shelf, rack, row (D), place, position. For example, `M80-S1-R2-D3-B5-C7` is the −80, shelf 1, rack 2, row 3, box place 5, position C7. The dewar has no shelves, so its codes are shorter: `DW-R2-B3-A1` is the dewar, rack 2, box 3, position A1.
+Location codes read as unit, shelf, rack, row (D), place, position. For example, `M80-S1-R2-D3-B5-C7` is the −80, shelf 1, rack 2, row 3, box place 5, position C7. The dewar has no shelves, so its codes are shorter: `DW-R2-B3-A1` is the dewar, rack 2, box 3, position A1. Box 1 is at the top of each dewar rack.
 
 ## Good to know
 
