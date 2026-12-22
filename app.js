@@ -407,6 +407,7 @@ function render() {
     else if (v === 'box') main.innerHTML = viewBox(a[0]);
     else if (v === 'search') main.innerHTML = viewSearch(a[0] || '');
     else if (v === 'loose') main.innerHTML = viewLoose();
+    else if (v === 'log') { main.innerHTML = viewLog(a[0]); bindLog(a[0]); }
     else if (v === 'reagents') { main.innerHTML = viewReagents(); bindReagents(); }
     else if (v === 'cells') main.innerHTML = viewCells();
     else if (v === 'batch') main.innerHTML = viewBatch(a[0]);
@@ -447,6 +448,40 @@ async function loadRecent() {
   const el = $('#recent'); if (!el) return;
   try { const rows = await API.activity({ limit: 8 }); if ($('#recent')) $('#recent').innerHTML = rows.length ? activityTable(rows) : 'Nothing yet.'; }
   catch (e) { el.textContent = e.message; }
+}
+
+// ---------- Scan page: what a QR code on a freezer opens (#/log/M80) ----------
+const unitByCode = code => S.units.find(u => u.code.toLowerCase() === String(code || '').toLowerCase());
+const inUnit = (u, b) => b?.unit_id === u.id;
+const freeSpots = b => b.rows * b.cols - filled(b.id);
+function viewLog(code) {
+  const u = unitByCode(code);
+  if (!u) return `<h1>Which one are you at?</h1><p class="muted">${code ? `“${esc(code)}” doesn't match a storage unit. ` : ''}Choose it here.</p><div class="scan">${S.units.map(x => `<button class="btn big" data-act="go" data-href="#/log/${encodeURIComponent(x.code)}">${esc(x.name)}</button>`).join('')}</div>`;
+  const dewar = isDewar(u);
+  const boxes = S.boxes.filter(b => inUnit(u, b) && freeSpots(b) > 0).sort((a, b) => a.box_code.localeCompare(b.box_code, undefined, { numeric: true }));
+  return `<h1>${esc(u.name)}</h1>
+    <div class="section"><div class="sec-title">${dewar ? 'Find or thaw a vial' : 'Find or take something out'}</div>
+      <input type="search" id="log-q" autocomplete="off" placeholder="${dewar ? 'Cell line, passage or vial ID' : 'Sample ID, participant, box or reagent'}" aria-label="Find in ${esc(u.name)}"><div id="log-hits" class="scan" aria-live="polite"></div></div>
+    <div class="section"><div class="sec-title">${dewar ? 'Put vials in' : 'Put samples in'}</div>${dewar
+      ? `<div class="scan"><button class="btn primary big" data-act="new-batch">+ Record a freeze-down</button><button class="btn big" data-act="go" data-href="#/cells">Add vials to an existing batch</button></div>`
+      : `<p class="muted" style="margin:0 0 10px">${boxes.length ? 'Which box are they going in?' : 'There are no boxes with space here yet. Add one first.'}</p>${boxes.length > 8 ? '<input type="search" id="log-box-q" autocomplete="off" placeholder="Filter boxes" aria-label="Filter boxes" style="margin-bottom:10px">' : ''}
+        <div class="scan" id="log-boxes">${boxes.map(b => `<button class="scan-row" data-act="log-box" data-id="${b.id}"><b>${esc(b.box_code)}</b> ${esc(b.label || '')}<span>${esc(placeText(u, b).split(' › ').slice(1).join(' › '))} · ${freeSpots(b)} free</span></button>`).join('')}</div>`}</div>
+    <div class="scan"><button class="btn big" data-act="go" data-href="#/unit/${u.id}">Add a box, or see all racks</button><button class="btn big" data-act="go" data-href="#/reagents">Reagents &amp; antibodies</button></div>`;
+}
+function bindLog(code) {
+  const u = unitByCode(code), q = $('#log-q'); if (!u || !q) return;
+  const has = (words, ...f) => { const t = f.map(x => String(x ?? '').toLowerCase()).join(' '); return words.every(w => t.includes(w)); };
+  const row = (act, id, title, sub) => `<button class="scan-row" data-act="${act}" data-id="${id}"><b>${esc(title)}</b><span>${esc(sub)}</span></button>`;
+  q.addEventListener('input', () => {
+    const words = q.value.toLowerCase().split(/\s+/).filter(Boolean), out = $('#log-hits'); if (!words.length) { out.innerHTML = ''; return; }
+    const boxes = S.boxes.filter(b => inUnit(u, b) && has(words, b.box_code, b.label, b.owner, b.project)).map(b => row('open-box', b.id, `Box ${b.box_code}`, [b.label, boxLoc(b)].filter(Boolean).join(' · ')));
+    const samples = S.samples.filter(s => s.status === 'In freezer' && inUnit(u, S.boxById.get(s.box_id)) && has(words, s.sample_code, subj(s), tpt(s), s.sample_type, s.project, S.boxById.get(s.box_id)?.box_code))
+      .sort((a, b) => a.sample_code.localeCompare(b.sample_code, undefined, { numeric: true })).map(s => row('open-sample', s.id, s.sample_code, [subj(s), tpt(s), sampleLoc(s)].filter(Boolean).join(' · ')));
+    const reagents = S.reagents.filter(x => active(x) && String(x.location || '').toUpperCase().startsWith(u.code.toUpperCase() + '-') && has(words, x.reagent_code, x.name, x.target, x.supplier)).map(x => row('open-reagent', x.id, `${x.reagent_code} · ${x.name}`, x.location));
+    const all = [...boxes, ...reagents, ...samples], href = '#/search/' + encodeURIComponent(q.value);
+    out.innerHTML = all.length ? all.slice(0, 25).join('') + (all.length > 25 ? `<p class="muted small">Showing 25 of ${all.length}. Type more to narrow it down.</p>` : '') : `<p class="muted">Nothing in this unit matches. <a href="${href}" data-act="go" data-href="${href}">Search everywhere</a></p>`;
+  });
+  $('#log-box-q')?.addEventListener('input', e => { const w = e.target.value.toLowerCase().split(/\s+/).filter(Boolean); $$('#log-boxes .scan-row').forEach(x => { x.hidden = !has(w, x.textContent); }); });
 }
 
 // ---------- Unit ----------
@@ -622,7 +657,7 @@ function viewSettings() {
     <td style="white-space:nowrap"><button class="btn small" data-act="save-unit" data-id="${u.id}">Save</button> <button class="btn small danger" data-act="delete-unit" data-id="${u.id}">Delete</button></td></tr>`;
   h += `<tr data-uid="new"><td>${inp(null, 'name', 150, 'text')}</td><td>${inp(null, 'code', 64, 'text')}</td><td>${inp({ shelves: 3 }, 'shelves', 60)}</td><td>${inp({ racks_per_shelf: 4 }, 'racks_per_shelf', 60)}</td><td>${inp({ drawers_per_rack: 4 }, 'drawers_per_rack', 60)}</td><td>${inp({ boxes_per_drawer: 8 }, 'boxes_per_drawer', 60)}</td>
     <td><button class="btn small primary" data-act="save-unit" data-id="new">Add</button></td></tr></tbody></table></div>
-    <p class="muted small">The code is used in location labels, e.g. M80-S1-R2-D3-B5-C7 = unit M80, shelf 1, rack 2, row 3 (D3), place 5, position C7.</p></div>`;
+    <p class="muted small">The code is used in location labels, e.g. M80-S1-R2-D3-B5-C7 = unit M80, shelf 1, rack 2, row 3 (D3), place 5, position C7. QR code signs use it too, so if you change a code, reprint that sign.</p></div>`;
   h += `<div class="section"><div class="sec-title">Lab members <span class="hint">only these emails can see or change anything</span></div><div id="members" class="muted">${DEMO ? 'Not used in demo mode.' : 'Loading…'}</div></div>`;
   if (!DEMO) h += `<div class="section"><div class="sec-title">Your password</div><form id="pw-form" class="form" style="max-width:340px"><label>New password<input type="password" name="pw" minlength="8" required autocomplete="new-password"></label><button class="btn primary" type="submit">Change password</button></form></div>`;
   return h;
@@ -1242,6 +1277,7 @@ const ACTIONS = {
     await API.remove('boxes', b.id); await refresh(); go(back); toast('Box deleted.');
   }),
   'add-samples': el => openAddSamples(el.dataset.box),
+  'log-box': el => { go('#/box/' + el.dataset.id); openAddSamples(el.dataset.id); },
   'cell': el => {
     const { box, pos, sid } = el.dataset;
     if (S.moving?.type === 'sample') {
@@ -1413,7 +1449,7 @@ async function boot() {
   if (/type=recovery/.test(location.hash)) return showSetPassword();
   try { await afterLogin(); } catch (e) { $('#main').innerHTML = `<div class="section">${esc(e.message)}</div>`; }
   // keep views fresh when several people use it
-  const maybeRefresh = async () => { if (document.hidden || !S.user || Date.now() - S.lastLoad < 30000 || !$('#panel').hidden) return; try { await refresh(); render(); } catch { /* offline */ } };
+  const maybeRefresh = async () => { if (document.hidden || !S.user || Date.now() - S.lastLoad < 30000 || !$('#panel').hidden || $('#log-q')?.value) return; try { await refresh(); render(); } catch { /* offline */ } };
   window.addEventListener('focus', maybeRefresh);
   setInterval(maybeRefresh, 60000);
 }

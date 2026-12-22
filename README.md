@@ -90,6 +90,7 @@ In Supabase, go to **Authentication** → **URL Configuration** and set **Site U
 | Flag a reagent | Click it → Running low / Ordered / Finished |
 | Record a freeze-down | **Cell bank** → **+ Add freeze-down**, then choose the box and number of vials |
 | Thaw a vial | **Cell bank** → batch → vial → **Thawed** |
+| Scan a QR code | Each unit has a short page for phones: `#/log/M80`, `#/log/M20`, `#/log/F4` and `#/log/DW` (the unit's code from Settings). `#/reagents` opens reagents. |
 | See who did what | **Activity** |
 | Back up | **Export** downloads an Excel file (Samples, Boxes, Reagents, Cell bank, Activity). Save one to the lab SharePoint monthly. |
 
