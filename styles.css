@@ -215,3 +215,5 @@ dl.kv dd { margin: 0; word-break: break-word; }
 .calc input { width: 90px; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line2); background: var(--panel2); color: var(--text); }
 .form textarea.prose { font-family: inherit; font-size: 14px; }
 .form .hint { font-size: 12px; color: var(--muted); }
+.btn.big { padding: 13px 22px; font-size: 17px; border-radius: 10px; }
+@media (max-width: 820px) { .btn.big { flex: 1 1 100%; justify-content: center; } }

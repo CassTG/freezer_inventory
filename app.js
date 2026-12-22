@@ -888,7 +888,7 @@ function viewReagents() {
   const plural = { Antibody: 'Antibodies', Chemical: 'Chemicals', 'Stock / buffer': 'Stocks & buffers', 'Media / supplement': 'Media & supplements', Kit: 'Kits' };
   const tab = (k, label, c) => `<button class="btn small" data-act="reagent-tab" data-kind="${esc(k)}" aria-pressed="${f.kind === k}">${esc(label)} (${c})</button>`;
   return `<h1>Reagents &amp; antibodies</h1>${S.needsUpdate3 ? UPDATE_NOTE_3 : ''}${HELP}
-    <div class="btn-row"><button class="btn primary" data-act="new-reagent" data-kind="Chemical">+ Add reagent</button><button class="btn" data-act="new-reagent" data-kind="Antibody">+ Add antibody</button><button class="btn" data-act="import-reagents">Import from Excel…</button></div>
+    <div class="btn-row" style="align-items:center"><button class="btn primary big" data-act="new-reagent" data-kind="Chemical">+ Add reagent</button><button class="btn primary big" data-act="new-reagent" data-kind="Antibody">+ Add antibody</button><button class="btn" data-act="import-reagents">Import from Excel…</button></div>
     <div class="section"><div class="tabs">${tab('', 'All', act.length)}${valuesOf(S.reagents, 'kind', KINDS).sort((a, b) => (KINDS.indexOf(a) + 99) % 99 - (KINDS.indexOf(b) + 99) % 99).filter(k => n(k) || f.kind === k).map(k => tab(k, plural[k] || k, n(k))).join('')}</div>
       <div class="filters"><input type="text" id="rf-q" placeholder="Filter by name, target, supplier, lot, location…" aria-label="Filter reagents" value="${esc(f.q)}">
       <select id="rf-flag" aria-label="Show only"><option value="">Everything</option>${Object.entries(FLAGS).map(([k, [label, test]]) => `<option value="${k}" ${f.flag === k ? 'selected' : ''}>${label} (${act.filter(test).length})</option>`).join('')}</select>
