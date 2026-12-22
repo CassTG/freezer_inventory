@@ -264,6 +264,7 @@ let API;
 const S = { path: location.hash, user: null, units: [], boxes: [], samples: [], reagents: [], cell_batches: [], storage_places: [], rf: { q: '', kind: '', done: false, flag: '' }, moving: null, highlight: null, lastLoad: 0, sideOpen: false };
 
 function indexData() {
+  for (const x of S.reagents) x.storage = matchTemp(x.storage) || x.storage;
   S.units.sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.name.localeCompare(b.name));
   S.unitById = new Map(S.units.map(u => [u.id, u]));
   S.boxById = new Map(S.boxes.map(b => [b.id, b]));
@@ -1009,6 +1010,13 @@ function readLocation(code) {
   }
   return null;
 }
+// Storage temperatures are a fixed list: [saved value, what the form shows]
+const TEMPS = [['RT', 'RT (room temperature)'], ['4 °C', '4 °C (fridge)'], ['-20 °C', '-20 °C'], ['-80 °C', '-80 °C'], ['Liquid nitrogen', 'Liquid nitrogen']];
+// Recognises common ways of writing them, such as "-20C", "2-8 °C" or "room temp". Returns null if unsure.
+function matchTemp(v) {
+  const t = String(v ?? '').toLowerCase().replace(/[\u2010-\u2015\u2212]/g, '-').replace(/degrees?|deg|celsius|[\s°º˚.]/g, '').replace(/(\d)c/g, '$1').replace(/(\d)to(?=\+?\d)/, '$1-').replace(/\+/g, '');
+  return /^(rt|roomtemp(erature)?|ambient|15-25|20-25)$/.test(t) ? 'RT' : /^(4|2-8|fridge)$/.test(t) ? '4 °C' : t === '-20' ? '-20 °C' : t === '-80' ? '-80 °C' : /^(ln2?|liquidnitrogen|-196)$/.test(t) ? 'Liquid nitrogen' : null;
+}
 // Reagent locations come from a fixed list: places named in Settings, freezer and fridge shelves, and tracked boxes
 const placeKey = v => String(v ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 function locationGroups() {
@@ -1099,10 +1107,11 @@ function openReagent(id) {
 }
 function openReagentForm(x, title) {
   const isNew = !x.id;
-  const LISTS = { supplier: 1, storage: 1, location: 1, owner: 1, host: 1, clonality: 1, conjugate: 1, diluent: 1 };
-  const PH = { location: 'choose a box below, or type a place', storage: 'e.g. -20 °C', wb_dilution: 'e.g. 1:1000', if_dilution: 'e.g. 1:200', dilution: 'e.g. IHC 1:100', diluent: 'e.g. 5% BSA in TBST', band_kda: 'e.g. 32', validated_in: 'e.g. human muscle, C2C12', amount: 'e.g. 100 µL', form: 'e.g. powder, 1 M solution',
+  const LISTS = { supplier: 1, location: 1, owner: 1, host: 1, clonality: 1, conjugate: 1, diluent: 1 };
+  const PH = { location: 'choose a box below, or type a place', wb_dilution: 'e.g. 1:1000', if_dilution: 'e.g. 1:200', dilution: 'e.g. IHC 1:100', diluent: 'e.g. 5% BSA in TBST', band_kda: 'e.g. 32', validated_in: 'e.g. human muscle, C2C12', amount: 'e.g. 100 µL', form: 'e.g. powder, 1 M solution',
     target: 'protein, or e.g. Rabbit IgG', recipe_ref: 'recipe name, or a link to it', product_url: 'https://…', hazards: 'e.g. toxic: gloves and fume hood', used_in: 'e.g. RIPA buffer', rrid: 'e.g. AB_123456' };
-  const field = k => !hasField(k) ? '' : `<label>${REAGENT_LABELS[k]}<input name="${k}" ${DATE_FIELDS.includes(k) ? 'type="date"' : ''} ${LISTS[k] ? `list="rl-${k}"` : ''} placeholder="${esc(PH[k] || '')}" value="${esc(x[k])}"></label>`;
+  const temps = () => `<label>${REAGENT_LABELS.storage}<select name="storage"><option value="">Not set</option>${x.storage && !matchTemp(x.storage) ? `<option value="${esc(x.storage)}" selected>${esc(x.storage)} (not on the list)</option>` : ''}${TEMPS.map(([v, t]) => `<option value="${v}" ${matchTemp(x.storage) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
+  const field = k => k === 'storage' ? temps() : !hasField(k) ? '' : `<label>${REAGENT_LABELS[k]}<input name="${k}" ${DATE_FIELDS.includes(k) ? 'type="date"' : ''} ${LISTS[k] ? `list="rl-${k}"` : ''} placeholder="${esc(PH[k] || '')}" value="${esc(x[k])}"></label>`;
   const two = (a, b) => `<div class="two">${field(a)}${field(b)}</div>`;
   const sel = (k, opts) => !hasField(k) ? '' : `<label>${REAGENT_LABELS[k]}<select name="${k}">${valuesOf([x], k).filter(v => !opts.includes(v)).concat(opts).map(o => `<option value="${esc(o)}" ${(x[k] || '') === o ? 'selected' : ''}>${esc(o || 'Not set')}</option>`).join('')}</select></label>`;
   const boxes = S.boxes.filter(b => b.unit_id).sort((a, b) => a.box_code.localeCompare(b.box_code, undefined, { numeric: true }));
@@ -1118,7 +1127,7 @@ function openReagentForm(x, title) {
     <fieldset><legend>Help for the next person</legend><div class="form">${hasField('how_to_use') ? `<label>${REAGENT_LABELS.how_to_use}<textarea class="prose" name="how_to_use" placeholder="What would you tell someone using this for the first time?">${esc(x.how_to_use)}</textarea></label>` : ''}${two('recipe_ref', 'product_url')}${two('hazards', 'owner')}</div></fieldset>
     <fieldset><legend>For reordering and records</legend><div class="form">${two('supplier', 'catalog_no')}${two('lot_no', 'form')}${two('date_received', 'date_opened')}${two('used_in', 'notes')}</div></fieldset>
     <div class="btn-row"><button class="btn primary" type="submit">${isNew ? 'Add' : 'Save'}</button><button class="btn" type="button" ${isNew ? 'data-act="close-panel"' : `data-act="open-reagent" data-id="${x.id}"`}>Cancel</button></div>
-    ${['supplier', 'location', 'diluent'].map(k => datalist('rl-' + k, valuesOf(S.reagents, k))).join('')}${datalist('rl-storage', valuesOf(S.reagents, 'storage', ['RT', '4 °C', '-20 °C', '-80 °C']))}${datalist('rl-owner', people())}
+    ${['supplier', 'location', 'diluent'].map(k => datalist('rl-' + k, valuesOf(S.reagents, k))).join('')}${datalist('rl-owner', people())}
     ${datalist('rl-host', valuesOf(S.reagents, 'host', ['Rabbit', 'Mouse', 'Goat', 'Rat', 'Donkey']))}${datalist('rl-clonality', ['Monoclonal', 'Polyclonal'])}${datalist('rl-conjugate', valuesOf(S.reagents, 'conjugate', ['Unconjugated', 'HRP']))}</form>`, body => {
     const form = $('#rg-form', body);
     let suggested = x.reagent_code;
@@ -1170,13 +1179,14 @@ function planImport(sheets) { // sheets: [{ name, rows: [[cell text]] }]
     const cols = rows[i].map(h => { const n = normHead(h), k = n && Object.keys(IMPORT_ALIASES).find(f => !used.has(f) && IMPORT_ALIASES[f].includes(n) && hasField(f)); if (k) used.add(k); return k || null; });
     if (!used.has('name') || used.size < 2) continue;
     const key = x => [x.name, x.catalog_no, x.lot_no].map(v => String(v ?? '').trim().toLowerCase()).join('|');
-    const seen = new Set(S.reagents.map(key)), codes = new Set(S.reagents.map(x => x.reagent_code)), out = []; let skipped = 0;
+    const seen = new Set(S.reagents.map(key)), codes = new Set(S.reagents.map(x => x.reagent_code)), out = [], odd = new Set(); let skipped = 0;
     for (const r of rows.slice(i + 1)) {
       const x = Object.fromEntries(REAGENT_FIELDS.map(k => [k, null])), extra = [];
       r.forEach((v, c) => { v = nullIfEmpty(v); if (v === null) return; if (cols[c]) x[cols[c]] = v; else if (rows[i][c]) extra.push(`${rows[i][c]}: ${v}`); });
       if (!x.name) continue;
       if (seen.has(key(x))) { skipped++; continue; } seen.add(key(x));
       for (const k of DATE_FIELDS) if (x[k]) { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(x[k]); if (m && !isNaN(new Date(m[0] + 'T00:00Z')) && new Date(m[0] + 'T00:00Z').toISOString().startsWith(m[0])) x[k] = m[0]; else { extra.push(`${REAGENT_LABELS[k]}: ${x[k]}`); x[k] = null; } }
+      if (x.storage) { const t = matchTemp(x.storage); if (!t) { extra.push(`${REAGENT_LABELS.storage}: ${x.storage}`); odd.add(x.storage); } x.storage = t; }
       const kind = guessKind(x.kind); if (kind === 'Other' && x.kind && x.kind.toLowerCase() !== 'other') extra.push('Type: ' + x.kind); x.kind = kind;
       const st = STOCK.find(q => q.toLowerCase() === String(x.status || '').toLowerCase()); if (x.status && !st) extra.push('Status: ' + x.status); x.status = st || 'In stock';
       if (x.reagent_code && codes.has(x.reagent_code)) { extra.push('ID in file: ' + x.reagent_code); x.reagent_code = null; }
@@ -1184,7 +1194,7 @@ function planImport(sheets) { // sheets: [{ name, rows: [[cell text]] }]
       x.notes = [x.notes, ...extra].filter(Boolean).join(' · ') || null;
       out.push(x);
     }
-    return { sheet: name, rows: out, skipped, unmapped: rows[i].filter((h, c) => h && !cols[c]) };
+    return { sheet: name, rows: out, skipped, oddTemps: [...odd], unmapped: rows[i].filter((h, c) => h && !cols[c]) };
   }
   return null;
 }
@@ -1201,7 +1211,7 @@ function openImport() {
         if (!plan) throw new Error('No header row found. The file needs a column called Item, Name or Reagent, plus at least one other matching column.');
         const off = S.needsUpdate4 ? [] : offList(plan.rows);
         if (!S.needsUpdate4) for (const x of plan.rows) { const l = matchLocation(x.location); if (l) x.location = joinLocation(l); }
-        out.innerHTML = `<div class="preview"><b>${plan.rows.length}</b> to add from “${esc(plan.sheet)}”${plan.skipped ? ` · ${plan.skipped} skipped (same name, catalogue # and lot already present)` : ''}${plan.unmapped.length ? `<br>Kept in Notes: ${esc(plan.unmapped.join(', '))}` : ''}</div>
+        out.innerHTML = `<div class="preview"><b>${plan.rows.length}</b> to add from “${esc(plan.sheet)}”${plan.skipped ? ` · ${plan.skipped} skipped (same name, catalogue # and lot already present)` : ''}${plan.unmapped.length ? `<br>Kept in Notes: ${esc(plan.unmapped.join(', '))}` : ''}${plan.oddTemps.length ? `<br>Storage temperatures not on the list, so left blank and kept in Notes: ${esc(plan.oddTemps.join(', '))}` : ''}</div>
           <div class="scroll" style="margin:10px 0"><table class="list"><thead><tr><th>ID</th><th>Name</th><th>Type</th><th>Location</th></tr></thead><tbody>${plan.rows.slice(0, 8).map(x => `<tr><td>${esc(x.reagent_code)}</td><td>${esc(x.name)}</td><td>${esc(x.kind)}</td><td>${esc(x.location)}</td></tr>`).join('')}</tbody></table>${plan.rows.length > 8 ? `<p class="muted small">…and ${plan.rows.length - 8} more</p>` : ''}</div>
           ${off.length ? `<div class="note"><b>${off.length} location${off.length > 1 ? 's' : ''} in this file ${off.length > 1 ? "aren't" : "isn't"} on the lab's list.</b> Choose what to use for each one.</div><div class="places">${off.map((o, i) => `<div class="place-row"><span><b>${esc(o.text)}</b> <span class="muted">${o.rows.length} item${o.rows.length > 1 ? 's' : ''}</span></span>${placeChoice(o, i, true)}</div>`).join('')}</div>` : ''}
           <button class="btn primary" id="imp-go" ${plan.rows.length && !off.length ? '' : 'disabled'}>Import ${plan.rows.length}</button>`;
