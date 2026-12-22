@@ -314,7 +314,8 @@ async function guard(fn) {
   }
 }
 let panelBinder = null;
-function openPanel(title, html, bind) {
+function openPanel(title, html, bind, centred = false) {
+  $('#panel').classList.toggle('centred', centred); $('#panel').scrollTop = 0; $('#panel-body').scrollTop = 0;
   $('#panel-title').textContent = title; $('#panel-body').innerHTML = html;
   $('#panel').hidden = false; $('#scrim').hidden = false;
   panelBinder = bind || null; if (bind) bind($('#panel-body'));
@@ -1010,7 +1011,7 @@ function openReagentForm(x, title) {
         await refresh(); render(); openReagent(saved.id); toast(isNew ? `${row.reagent_code} added. Write that ID on the container.` : 'Saved.');
       });
     });
-  });
+  }, true);
 }
 
 // ---------- Import from a spreadsheet ----------
@@ -1322,7 +1323,8 @@ document.addEventListener('submit', ev => {
 document.addEventListener('keydown', ev => {
   if (ev.key === 'Escape') { if (!$('#panel').hidden) closePanel(); else if (S.moving) { S.moving = null; render(); } }
 });
-$('#scrim').addEventListener('click', closePanel);
+// A stray click beside the centred form shouldn't throw away what was typed; use Cancel, ✕ or Esc
+$('#scrim').addEventListener('click', () => { if (!$('#panel').classList.contains('centred')) closePanel(); });
 
 // ======================================================================
 // Export
