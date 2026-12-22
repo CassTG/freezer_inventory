@@ -93,7 +93,7 @@ async function makeSupabase() {
 }
 
 function makeDemo() {
-  const KEY = 'sample-tracker-demo-v5';
+  const KEY = 'sample-tracker-demo-v6';
   const user = { email: 'demo.user@ubc.ca' };
   let db = null;
   try { db = JSON.parse(localStorage.getItem(KEY)); } catch { /* storage unavailable */ }
@@ -215,8 +215,8 @@ function seedDemo() {
   const people = ['Shaun Castro', 'Sandra Owens', 'William Matthews', 'Jack Hunt']; // placeholder names (Faker)
   const units = [
     { id: 'u80', name: '-80 °C freezer', code: 'M80', shelves: 3, racks_per_shelf: 4, drawers_per_rack: 4, boxes_per_drawer: 8, sort_order: 1 },
-    { id: 'u20', name: '-20 °C freezer', code: 'M20', shelves: 3, racks_per_shelf: 4, drawers_per_rack: 4, boxes_per_drawer: 8, sort_order: 2 },
-    { id: 'u4', name: '4 °C fridge', code: 'F4', shelves: 3, racks_per_shelf: 4, drawers_per_rack: 4, boxes_per_drawer: 8, sort_order: 3 },
+    { id: 'u20', name: '-20 °C freezer', code: 'M20', shelves: 3, racks_per_shelf: 1, drawers_per_rack: 1, boxes_per_drawer: 8, sort_order: 2 },
+    { id: 'u4', name: '4 °C fridge', code: 'F4', shelves: 4, racks_per_shelf: 1, drawers_per_rack: 1, boxes_per_drawer: 8, sort_order: 3 },
     { id: 'udw', name: 'Cell dewar', code: 'DW', shelves: 1, racks_per_shelf: 4, drawers_per_rack: 10, boxes_per_drawer: 1, sort_order: 10, kind: 'dewar' },
   ];
   const box = (id, code, label, owner, project, color, u, s, r, d, b) => ({ id, box_code: code, label, owner, project, color, rows: 9, cols: 9, unit_id: u, shelf: s, rack: r, drawer: d, slot: b, notes: '' });
@@ -249,7 +249,7 @@ function seedDemo() {
     { id: 'r1', reagent_code: 'AB001', name: 'Demo anti-target A', kind: 'Antibody', ab_role: 'Primary', supplier: 'Demo supplier', catalog_no: 'AB-100', lot_no: '12', storage: '-20 °C', location: 'M20-S1-R1-D1-B1-A1', amount: '100 µL', status: 'In stock', date_received: '2026-09-28', date_opened: '2026-10-05', expiry_date: '2027-10-01', target: 'Target A', host: 'Rabbit', clonality: 'Polyclonal', conjugate: 'Unconjugated', wb_dilution: '1:1000', if_dilution: '1:200', diluent: 'Demo antibody buffer', band_kda: '32', validated_in: 'Demo tissue', how_to_use: 'Example text: keep on ice while in use.\nSpin briefly before opening.\nReturn to the freezer straight away.' },
     { id: 'r4', reagent_code: 'AB002', name: 'Demo anti-target A', kind: 'Antibody', ab_role: 'Primary', supplier: 'Demo supplier', catalog_no: 'AB-100', lot_no: '15', storage: '-20 °C', location: 'M20-S1-R1-D1-B1-A2', amount: '100 µL', status: 'In stock', date_received: '2026-12-01', expiry_date: '2028-02-01', target: 'Target A', host: 'Rabbit', wb_dilution: '1:1000' },
     { id: 'r5', reagent_code: 'AB003', name: 'Demo anti-rabbit HRP', kind: 'Antibody', ab_role: 'Secondary', supplier: 'Demo supplier', catalog_no: 'AB-900', lot_no: '3', storage: '4 °C', location: 'Fridge door', amount: '1 mL', status: 'In stock', date_opened: '2026-11-01', expiry_date: '2027-08-01', target: 'Rabbit IgG', host: 'Goat', conjugate: 'HRP', wb_dilution: '1:5000 to 1:10000' },
-    { id: 'r2', reagent_code: 'R001', name: 'Demo protease inhibitor', kind: 'Chemical', form: 'Tablet', supplier: 'Demo supplier', catalog_no: 'PI-20', lot_no: '7', storage: '4 °C', location: 'Fridge door', amount: '3 tablets', status: 'Running low', expiry_date: '2027-03-01', how_to_use: 'Example text: add one tablet to 10 mL of buffer just before use.' },
+    { id: 'r2', reagent_code: 'R001', name: 'Demo protease inhibitor', kind: 'Chemical', form: 'Tablet', supplier: 'Demo supplier', catalog_no: 'PI-20', lot_no: '7', storage: '4 °C', location: 'F4-S2', amount: '3 tablets', status: 'Running low', expiry_date: '2027-03-01', how_to_use: 'Example text: add one tablet to 10 mL of buffer just before use.' },
     { id: 'r3', reagent_code: 'R002', name: 'Demo wash buffer', kind: 'Stock / buffer', form: '10x solution', storage: 'RT', amount: '500 mL', status: 'In stock', expiry_date: '2026-11-30', recipe_ref: 'Recipe master document, section 1' },
   ];
   const storage_places = ['Chemical shelf 1', 'Chemical shelf 2', 'Flammables cabinet', 'Fridge door'].map((name, i) => ({ id: 'pl' + (i + 1), name }));
@@ -287,9 +287,14 @@ async function refresh() {
 }
 const filled = boxId => S.inBox.get(boxId)?.size ?? 0;
 const isDewar = u => u?.kind === 'dewar' && u.shelves === 1 && u.boxes_per_drawer === 1; // racks of stacked boxes, no shelves
+const isPlain = u => !!u && !isDewar(u) && u.racks_per_shelf === 1 && u.drawers_per_rack === 1; // ordinary shelves, no racks
+// Reagents kept on a shelf, loose or in a box there
+const onShelf = (u, s) => { const c = `${u.code}-S${s}`.toUpperCase(); return S.reagents.filter(x => { const l = String(x.location || '').toUpperCase(); return x.status !== 'Finished' && (l === c || l.startsWith(c + '-')); }); };
+const looseOn = (u, s) => onShelf(u, s).filter(x => x.location.length === `${u.code}-S${s}`.length).length; // not in a box
+const many = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 function locCode(u, b) { return isDewar(u) ? `${u.code}-R${b.rack}-B${b.drawer}` : `${u?.code ?? '?'}-S${b.shelf}-R${b.rack}-D${b.drawer}-B${b.slot}`; }
-function placeText(u, l) { return `${u.name} › ` + (isDewar(u) ? `rack ${l.rack} › box ${l.drawer}` : `shelf ${l.shelf} › rack ${l.rack} › row ${l.drawer} › place ${l.slot}`); }
-function rackName(u, shelf, rack) { return isDewar(u) ? `Rack ${rack}` : `Shelf ${shelf} · Rack ${rack}`; }
+function placeText(u, l) { return `${u.name} › ` + (isDewar(u) ? `rack ${l.rack} › box ${l.drawer}` : isPlain(u) ? `shelf ${l.shelf} › place ${l.slot}` : `shelf ${l.shelf} › rack ${l.rack} › row ${l.drawer} › place ${l.slot}`); }
+function rackName(u, shelf, rack) { return isDewar(u) ? `Rack ${rack}` : isPlain(u) ? `Shelf ${shelf}` : `Shelf ${shelf} · Rack ${rack}`; }
 function boxLoc(b) { return b?.unit_id ? locCode(S.unitById.get(b.unit_id), b) : 'not in a freezer'; }
 const vialsLeft = id => (S.vials.get(id) || []).filter(v => v.status === 'In freezer');
 // Cell vials show their batch's cell line and passage where other samples show subject and timepoint
@@ -373,14 +378,14 @@ function renderSide() {
   let h = '<a class="side-link" data-act="go" data-href="#/">⌂ Overview</a>';
   h += `<a class="side-link" data-act="go" data-href="#/reagents">Reagents &amp; antibodies</a><a class="side-link" data-act="go" data-href="#/cells" style="margin-bottom:10px">Cell bank</a>`;
   for (const u of S.units) {
-    const nb = S.boxes.filter(b => b.unit_id === u.id).length;
+    let nb = S.boxes.filter(b => b.unit_id === u.id).length; if (isPlain(u)) for (let s = 1; s <= u.shelves; s++) nb += looseOn(u, s);
     h += `<div class="side-unit"><div class="u ${v === 'unit' && a1 === u.id ? 'active' : ''}" data-act="go" data-href="#/unit/${u.id}"><span>${esc(u.name)}</span><span class="muted small">${nb}</span></div>`;
     for (let s = 1; s <= u.shelves; s++) {
-      h += `<div class="side-shelf"><span class="lbl">${isDewar(u) ? '' : 'S' + s}</span>`;
+      h += `<div class="side-shelf"><span class="lbl">${isDewar(u) || isPlain(u) ? '' : 'S' + s}</span>`;
       for (let r = 1; r <= u.racks_per_shelf; r++) {
-        const n = S.boxes.filter(b => b.unit_id === u.id && b.shelf === s && b.rack === r).length;
+        const n = S.boxes.filter(b => b.unit_id === u.id && b.shelf === s && b.rack === r).length + (isPlain(u) ? looseOn(u, s) : 0);
         const act = v === 'rack' && a1 === u.id && +a2 === s && +a3 === r;
-        h += `<button class="chip-rack ${n ? 'has' : ''} ${act ? 'active' : ''}" data-act="go" data-href="#/rack/${u.id}/${s}/${r}" title="${rackName(u, s, r)}: ${n} boxes">R${r}${n ? ' · ' + n : ''}</button>`;
+        h += `<button class="chip-rack ${n ? 'has' : ''} ${act ? 'active' : ''}" data-act="go" data-href="#/rack/${u.id}/${s}/${r}" title="${rackName(u, s, r)}: ${n} ${isPlain(u) ? 'reagents and boxes' : 'boxes'}">${isPlain(u) ? 'Shelf ' + s : 'R' + r}${n ? ' · ' + n : ''}</button>`;
       }
       h += '</div>';
     }
@@ -444,7 +449,7 @@ function viewHome() {
     h += `<div class="card" data-act="go" data-href="#/unit/${u.id}">
       <div class="muted small">${esc(u.code)}</div><div style="font-weight:600;font-size:16px">${esc(u.name)}</div>
       <div class="big">${ns.toLocaleString()} <span class="muted small" style="font-weight:400">samples</span></div>
-      <div class="muted small">${boxes.length} of ${cap} box slots used · ${isDewar(u) ? `${u.racks_per_shelf} racks × ${u.drawers_per_rack} boxes` : `${u.shelves} shelves × ${u.racks_per_shelf} racks`}</div>
+      <div class="muted small">${isPlain(u) ? many(Array.from({ length: u.shelves }, (_, i) => onShelf(u, i + 1).length).reduce((a, b) => a + b, 0), 'reagent') + ' · ' : ''}${boxes.length} of ${cap} box slots used · ${isPlain(u) ? many(u.shelves, 'shelf').replace('shelfs', 'shelves') : isDewar(u) ? `${u.racks_per_shelf} racks × ${u.drawers_per_rack} boxes` : `${u.shelves} shelves × ${u.racks_per_shelf} racks`}</div>
       <div class="bar"><div style="width:${cap ? Math.min(100, boxes.length / cap * 100) : 0}%"></div></div></div>`;
   }
   h += '</div>' + viewAlerts();
@@ -500,11 +505,11 @@ function viewUnit(id) {
   const boxes = S.boxes.filter(b => b.unit_id === u.id);
   const ns = boxes.reduce((t, b) => t + filled(b.id), 0);
   let h = `<div class="crumbs"><a data-act="go" data-href="#/">Overview</a> › ${esc(u.name)}</div><h1>${esc(u.name)}</h1>
-    <div class="chips"><span class="chip">${esc(u.code)}</span>${isDewar(u) ? `<span class="chip">${u.racks_per_shelf} racks × ${u.drawers_per_rack} boxes</span>` : `<span class="chip">${u.shelves} shelves × ${u.racks_per_shelf} racks</span>
+    <div class="chips"><span class="chip">${esc(u.code)}</span>${isDewar(u) ? `<span class="chip">${u.racks_per_shelf} racks × ${u.drawers_per_rack} boxes</span>` : isPlain(u) ? `<span class="chip">${u.shelves === 1 ? '1 shelf' : u.shelves + ' shelves'}</span>` : `<span class="chip">${u.shelves} shelves × ${u.racks_per_shelf} racks</span>
     <span class="chip">racks: ${u.drawers_per_rack} rows × ${u.boxes_per_drawer} boxes</span>`}<span class="chip">${boxes.length} boxes · ${ns} samples</span></div>
-    <div class="section" style="margin-top:14px"><div class="sec-title">Racks <span class="hint">click a rack to open it</span></div>
+    <div class="section" style="margin-top:14px"><div class="sec-title">${isPlain(u) ? 'Shelves <span class="hint">click a shelf to see what\'s on it</span>' : 'Racks <span class="hint">click a rack to open it</span>'}</div>
     <div class="grid" style="grid-template-columns: 44px repeat(${u.racks_per_shelf}, minmax(110px,1fr))"><div></div>`;
-  for (let r = 1; r <= u.racks_per_shelf; r++) h += `<div class="hdr">Rack ${r}</div>`;
+  if (isPlain(u)) h += '<div></div>'; else for (let r = 1; r <= u.racks_per_shelf; r++) h += `<div class="hdr">Rack ${r}</div>`;
   const cap = u.drawers_per_rack * u.boxes_per_drawer;
   for (let s = 1; s <= u.shelves; s++) {
     h += `<div class="rowhdr">${isDewar(u) ? '' : 'S' + s}</div>`;
@@ -512,7 +517,7 @@ function viewUnit(id) {
       const bx = boxes.filter(b => b.shelf === s && b.rack === r);
       const n = bx.reduce((t, b) => t + filled(b.id), 0);
       h += `<div class="tile" data-act="go" data-href="#/rack/${u.id}/${s}/${r}"><div class="t">${rackName(u, s, r)}</div>
-        <div class="muted small">${bx.length}/${cap} boxes · ${n} samples</div><div class="bar"><div style="width:${bx.length / cap * 100}%"></div></div></div>`;
+        <div class="muted small">${isPlain(u) ? many(onShelf(u, s).length, 'reagent') + ' · ' : ''}${bx.length}/${cap} boxes · ${n} samples</div><div class="bar"><div style="width:${bx.length / cap * 100}%"></div></div></div>`;
     }
   }
   return h + '</div></div>';
@@ -529,17 +534,18 @@ function viewRack(uid, shelf, rack) {
   const movingBox = S.moving?.type === 'box';
   let h = `<div class="crumbs"><a data-act="go" data-href="#/">Overview</a> › <a data-act="go" data-href="#/unit/${uid}">${esc(u.name)}</a> › ${rackName(u, shelf, rack)}</div>
     <h1>${rackName(u, shelf, rack)}</h1>
-    <div class="chips"><span class="chip">${esc(u.name)}${isDewar(u) ? '' : ` › shelf ${shelf}`}</span><span class="chip">${isDewar(u) ? `${u.drawers_per_rack} boxes` : `${u.drawers_per_rack} rows × ${u.boxes_per_drawer} boxes`}</span>
-      <span class="chip">${inRack.length} boxes · ${ns} samples</span><span class="chip" style="font-family:monospace">${esc(u.code)}${isDewar(u) ? '' : `-S${shelf}`}-R${rack}</span></div>
+    <div class="chips"><span class="chip">${esc(u.name)}${isDewar(u) || isPlain(u) ? '' : ` › shelf ${shelf}`}</span><span class="chip">${isPlain(u) ? `room for ${u.boxes_per_drawer} boxes` : isDewar(u) ? `${u.drawers_per_rack} boxes` : `${u.drawers_per_rack} rows × ${u.boxes_per_drawer} boxes`}</span>
+      <span class="chip">${inRack.length} boxes · ${ns} samples</span><span class="chip" style="font-family:monospace">${esc(u.code)}${isDewar(u) ? '' : `-S${shelf}`}${isPlain(u) ? '' : `-R${rack}`}</span></div>
     <div class="btn-row">
-      <button class="btn small" ${prev ? `data-act="go" data-href="#/rack/${uid}/${prev[0]}/${prev[1]}"` : 'disabled'}>← Previous rack</button>
-      <button class="btn small" ${next ? `data-act="go" data-href="#/rack/${uid}/${next[0]}/${next[1]}"` : 'disabled'}>Next rack →</button>
+      <button class="btn small" ${prev ? `data-act="go" data-href="#/rack/${uid}/${prev[0]}/${prev[1]}"` : 'disabled'}>← Previous ${isPlain(u) ? 'shelf' : 'rack'}</button>
+      <button class="btn small" ${next ? `data-act="go" data-href="#/rack/${uid}/${next[0]}/${next[1]}"` : 'disabled'}>Next ${isPlain(u) ? 'shelf' : 'rack'} →</button>
     </div>
-    <div class="section"><div class="sec-title">Boxes in this rack <span class="hint">${movingBox ? 'click an empty slot to put the box there' : 'click a box to open it · click + to add a new box'}</span></div>
+    ${isPlain(u) ? `<div class="section"><div class="sec-title">Reagents on this shelf <span class="hint">click one for details</span></div>${reagentTable(onShelf(u, shelf).sort((a, b) => a.name.localeCompare(b.name)))}</div>` : ''}
+    <div class="section"><div class="sec-title">Boxes ${isPlain(u) ? 'on this shelf' : 'in this rack'} <span class="hint">${movingBox ? 'click an empty slot to put the box there' : 'click a box to open it · click + to add a new box'}</span></div>
     <div class="grid rackgrid ${isDewar(u) ? 'stack' : ''}" style="--n:${u.boxes_per_drawer}">${isDewar(u) ? '' : '<div></div>'}`;
   if (!isDewar(u)) for (let b = 1; b <= u.boxes_per_drawer; b++) h += `<div class="hdr">Place ${b}${b === 1 ? '<br><span style="font-weight:400">front</span>' : ''}</div>`;
   for (let d = 1; d <= u.drawers_per_rack; d++) {
-    h += `<div class="rowhdr">${isDewar(u) ? 'Box' : 'Row'} ${d}${isDewar(u) && d === 1 ? '<br>(top)' : ''}</div>`;
+    h += `<div class="rowhdr">${isPlain(u) ? '' : `${isDewar(u) ? 'Box' : 'Row'} ${d}`}${isDewar(u) && d === 1 ? '<br>(top)' : ''}</div>`;
     for (let s = 1; s <= u.boxes_per_drawer; s++) {
       const bx = S.slot.get(slotKey(uid, shelf, rack, d, s));
       if (bx) {
@@ -550,7 +556,7 @@ function viewRack(uid, shelf, rack) {
       } else {
         h += movingBox
           ? `<button class="slot target" data-act="place-box" data-unit="${uid}" data-shelf="${shelf}" data-rack="${rack}" data-drawer="${d}" data-slot="${s}">Put here</button>`
-          : `<button class="slot" data-act="new-box" data-unit="${uid}" data-shelf="${shelf}" data-rack="${rack}" data-drawer="${d}" data-slot="${s}" aria-label="Add box at ${isDewar(u) ? `position ${d}` : `row ${d} place ${s}`}">+</button>`;
+          : `<button class="slot" data-act="new-box" data-unit="${uid}" data-shelf="${shelf}" data-rack="${rack}" data-drawer="${d}" data-slot="${s}" aria-label="Add box at ${isDewar(u) ? `position ${d}` : isPlain(u) ? `place ${s}` : `row ${d} place ${s}`}">+</button>`;
       }
     }
   }
@@ -703,7 +709,7 @@ function viewSettings() {
     <td style="white-space:nowrap"><button class="btn small" data-act="save-unit" data-id="${u.id}">Save</button> <button class="btn small danger" data-act="delete-unit" data-id="${u.id}">Delete</button></td></tr>`;
   h += `<tr data-uid="new"><td>${inp(null, 'name', 150, 'text')}</td><td>${inp(null, 'code', 64, 'text')}</td><td>${inp({ shelves: 3 }, 'shelves', 60)}</td><td>${inp({ racks_per_shelf: 4 }, 'racks_per_shelf', 60)}</td><td>${inp({ drawers_per_rack: 4 }, 'drawers_per_rack', 60)}</td><td>${inp({ boxes_per_drawer: 8 }, 'boxes_per_drawer', 60)}</td>
     <td><button class="btn small primary" data-act="save-unit" data-id="new">Add</button></td></tr></tbody></table></div>
-    <p class="muted small">The code is used in location labels, e.g. M80-S1-R2-D3-B5-C7 = unit M80, shelf 1, rack 2, row 3 (D3), place 5, position C7. QR code signs use it too, so if you change a code, reprint that sign.</p></div>`;
+    <p class="muted small">The code is used in location labels, e.g. M80-S1-R2-D3-B5-C7 = unit M80, shelf 1, rack 2, row 3 (D3), place 5, position C7. QR code signs use it too, so if you change a code, reprint that sign. <b>For a fridge or freezer with ordinary shelves and no racks, set Racks / shelf and Rows / rack to 1.</b></p></div>`;
   h += viewPlaces();
   h += `<div class="section"><div class="sec-title">Lab members <span class="hint">only these emails can see or change anything</span></div><div id="members" class="muted">${DEMO ? 'Not used in demo mode.' : 'Loading…'}</div></div>`;
   if (!DEMO) h += `<div class="section"><div class="sec-title">Your password</div><form id="pw-form" class="form" style="max-width:340px"><label>New password<input type="password" name="pw" minlength="8" required autocomplete="new-password"></label><button class="btn primary" type="submit">Change password</button></form></div>`;
