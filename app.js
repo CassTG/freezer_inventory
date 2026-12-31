@@ -422,7 +422,8 @@ function render() {
     else if (v === 'box') main.innerHTML = viewBox(a[0]);
     else if (v === 'search') main.innerHTML = viewSearch(a[0] || '');
     else if (v === 'loose') main.innerHTML = viewLoose();
-    else if (v === 'log') { main.innerHTML = viewLog(a[0]); bindLog(a[0]); }
+    else if (v === 'log') { main.innerHTML = viewLog(a[0], a[1]); bindLog(a[0]); }
+    else if (v === 'put' || v === 'take') main.innerHTML = viewPick(v);
     else if (v === 'reagents') { main.innerHTML = viewReagents(); bindReagents(); }
     else if (v === 'cells') main.innerHTML = viewCells();
     else if (v === 'batch') main.innerHTML = viewBatch(a[0]);
@@ -438,10 +439,22 @@ function render() {
 }
 
 // ---------- Overview ----------
+// The big buttons at the top of the home page: everything someone might come here to log
+function viewStart() {
+  const dewar = S.units.find(isDewar), cold = S.units.filter(u => !isDewar(u));
+  const b = (label, sub, attrs, main) => `<button class="start-btn${main ? ' main' : ''}" ${attrs}><b>${label}</b><span>${sub}</span></button>`;
+  const to = href => `data-act="go" data-href="${esc(href)}"`;
+  const group = (title, cls, btns) => `<section class="start-group ${cls}"><h2>${title}</h2><div>${btns.join('')}</div></section>`;
+  return `<h1>What do you want to log?</h1><div class="start">${[
+    cold.length ? group('Samples', 'g-samples', [b('Put samples in', 'Pick a freezer, then a box', to('#/put'), 1), b('Take samples out', 'Find, move or mark used up', to('#/take'))]) : '',
+    S.needsUpdate ? '' : group('Reagents &amp; antibodies', 'g-reagents', [b('Add a reagent', 'Chemical, buffer, media or kit', 'data-act="new-reagent" data-kind="Chemical"', 1), b('Add an antibody', 'Primary or secondary', 'data-act="new-reagent" data-kind="Antibody"', 1), b('Update a reagent', 'Opened, running low or finished', to('#/reagents'))]),
+    S.needsUpdate ? '' : group('Cells', 'g-cells', [b('Freeze cells', 'Record a new freeze-down', 'data-act="new-batch"', 1), b('Thaw a vial', 'Find it and mark it thawed', to(dewar ? '#/log/' + encodeURIComponent(dewar.code) : '#/cells'))]),
+  ].join('')}</div>`;
+}
 function viewHome() {
-  let h = `<h1>Overview</h1>`;
+  let h = viewStart();
   if (DEMO) h += `<div class="demo-note"><b>Demo mode.</b> This copy isn't connected to the lab database, so anything you change stays in this browser only. Click around freely — “Reset demo” puts the example data back.</div>`;
-  h += '<div class="cards">';
+  h += '<h2 class="home-h2">Browse what\'s stored</h2><div class="cards">';
   for (const u of S.units) {
     const boxes = S.boxes.filter(b => b.unit_id === u.id);
     const cap = u.shelves * u.racks_per_shelf * u.drawers_per_rack * u.boxes_per_drawer;
@@ -455,7 +468,7 @@ function viewHome() {
   h += '</div>' + viewAlerts();
   h += `<div class="section"><div class="sec-title">Recent activity <a class="hint" data-act="go" data-href="#/activity" style="cursor:pointer">see all →</a></div><div id="recent" class="muted">Loading…</div></div>`;
   h += `<div class="section"><div class="sec-title">How to use</div><div class="muted" style="line-height:1.6">
-    Pick a freezer on the left → a rack → a box. Click an empty <b>+</b> slot in a rack to add a box, or an empty position in a box to add samples (you can add a run of samples at once).
+    Use the big buttons at the top to log something, or browse: pick a freezer → a rack or shelf → a box. Click an empty <b>+</b> slot to add a box, or an empty position in a box to add samples (you can add a run of samples at once).
     Click a sample to edit it, move it, or mark it used up / discarded — rows are never lost, so the history stays. Use the search box to find anything.</div></div>`;
   return h;
 }
@@ -469,18 +482,23 @@ async function loadRecent() {
 const unitByCode = code => S.units.find(u => u.code.toLowerCase() === String(code || '').toLowerCase());
 const inUnit = (u, b) => b?.unit_id === u.id;
 const freeSpots = b => b.rows * b.cols - filled(b.id);
-function viewLog(code) {
+function viewPick(mode) {
+  return `<h1>${mode === 'put' ? 'Where are the samples going?' : 'Where are the samples now?'}</h1><div class="scan">${S.units.filter(u => !isDewar(u)).map(x => `<button class="btn big" data-act="go" data-href="#/log/${encodeURIComponent(x.code)}${mode === 'put' ? '/put' : ''}">${esc(x.name)}</button>`).join('')}</div>
+    ${mode === 'put' ? '' : '<p class="muted">Not sure? Use the search box at the top to look everywhere.</p>'}`;
+}
+function viewLog(code, mode) {
   const u = unitByCode(code);
   if (!u) return `<h1>Which one are you at?</h1><p class="muted">${code ? `“${esc(code)}” doesn't match a storage unit. ` : ''}Choose it here.</p><div class="scan">${S.units.map(x => `<button class="btn big" data-act="go" data-href="#/log/${encodeURIComponent(x.code)}">${esc(x.name)}</button>`).join('')}</div>`;
   const dewar = isDewar(u);
   const boxes = S.boxes.filter(b => inUnit(u, b) && freeSpots(b) > 0).sort((a, b) => a.box_code.localeCompare(b.box_code, undefined, { numeric: true }));
-  return `<h1>${esc(u.name)}</h1>
-    <div class="section"><div class="sec-title">${dewar ? 'Find or thaw a vial' : 'Find or take something out'}</div>
-      <input type="search" id="log-q" autocomplete="off" placeholder="${dewar ? 'Cell line, passage or vial ID' : 'Sample ID, participant, box or reagent'}" aria-label="Find in ${esc(u.name)}"><div id="log-hits" class="scan" aria-live="polite"></div></div>
-    <div class="section"><div class="sec-title">${dewar ? 'Put vials in' : 'Put samples in'}</div>${dewar
+  const find = `<div class="section"><div class="sec-title">${dewar ? 'Find or thaw a vial' : 'Find or take something out'}</div>
+      <input type="search" id="log-q" autocomplete="off" placeholder="${dewar ? 'Cell line, passage or vial ID' : 'Sample ID, participant, box or reagent'}" aria-label="Find in ${esc(u.name)}"><div id="log-hits" class="scan" aria-live="polite"></div></div>`;
+  const put = `<div class="section"><div class="sec-title">${dewar ? 'Put vials in' : 'Put samples in'}</div>${dewar
       ? `<div class="scan"><button class="btn primary big" data-act="new-batch">+ Record a freeze-down</button><button class="btn big" data-act="go" data-href="#/cells">Add vials to an existing batch</button></div>`
       : `<p class="muted" style="margin:0 0 10px">${boxes.length ? 'Which box are they going in?' : 'There are no boxes with space here yet. Add one first.'}</p>${boxes.length > 8 ? '<input type="search" id="log-box-q" autocomplete="off" placeholder="Filter boxes" aria-label="Filter boxes" style="margin-bottom:10px">' : ''}
-        <div class="scan" id="log-boxes">${boxes.map(b => `<button class="scan-row" data-act="log-box" data-id="${b.id}"><b>${esc(b.box_code)}</b> ${esc(b.label || '')}<span>${esc(placeText(u, b).split(' › ').slice(1).join(' › '))} · ${freeSpots(b)} free</span></button>`).join('')}</div>`}</div>
+        <div class="scan" id="log-boxes">${boxes.map(b => `<button class="scan-row" data-act="log-box" data-id="${b.id}"><b>${esc(b.box_code)}</b> ${esc(b.label || '')}<span>${esc(placeText(u, b).split(' › ').slice(1).join(' › '))} · ${freeSpots(b)} free</span></button>`).join('')}</div>`}</div>`;
+  return `<h1>${esc(u.name)}</h1>
+    ${mode === 'put' ? put + find : find + put}
     <div class="scan"><button class="btn big" data-act="go" data-href="#/unit/${u.id}">Add a box, or see all racks</button><button class="btn big" data-act="go" data-href="#/reagents">Reagents &amp; antibodies</button></div>`;
 }
 function bindLog(code) {
