@@ -235,15 +235,20 @@ dl.kv dd { margin: 0; word-break: break-word; }
 .place-row input, .place-row select { padding: 7px 9px; border-radius: 6px; border: 1px solid var(--line2); background: var(--panel2); color: var(--text); font: inherit; }
 /* Home page: big buttons for logging things */
 .start { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; margin-bottom: 24px; }
-.start-group { --g: #1f6fbf; background: var(--panel); border: 1px solid var(--line); border-top: 5px solid var(--g); border-radius: 14px; padding: 14px 16px 16px; }
-.start-group.g-reagents { --g: #a8500a; }
-.start-group.g-cells { --g: #2c7a3f; }
+/* MAIN Lab logo colours: --g is the outline, --f the button fill, --i the text on it */
+.start-group { --g: #1a2d5a; --f: var(--g); --i: #fff; background: var(--panel); border: 1px solid var(--line); border-top: 5px solid var(--g); border-radius: 14px; padding: 14px 16px 16px; }
+.start-group.g-reagents { --g: #f4a91c; --i: #14233f; }
+.start-group.g-cells { --g: #0b4f9e; }
+@media (prefers-color-scheme: dark) {
+  .start-group.g-samples { --g: #8fa8ea; --f: #3a55a0; }
+  .start-group.g-cells { --g: #4a9fee; --f: #0b64bd; }
+}
 .start-group h2 { margin: 0 0 12px; font-size: 17px; }
 .start-group > div { display: grid; gap: 10px; }
 .start-btn { display: block; width: 100%; min-height: 64px; padding: 12px 16px; text-align: left; border-radius: 10px; border: 2px solid var(--g); background: var(--panel); color: var(--text); font: inherit; cursor: pointer; }
 .start-btn b { display: block; font-size: 17px; line-height: 1.25; }
 .start-btn span { display: block; margin-top: 2px; font-size: 13px; line-height: 1.3; }
-.start-btn.main { background: var(--g); color: #fff; }
+.start-btn.main { background: var(--f); color: var(--i); }
 .start-btn:hover { filter: brightness(1.08); box-shadow: 0 2px 10px rgba(0,0,0,.18); }
 .start-btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .home-h2 { font-size: 18px; margin: 0 0 12px; }
